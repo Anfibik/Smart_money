@@ -279,6 +279,8 @@ enum BudgetHistoryPresentation {
 struct BudgetOperationDelta: Codable, Hashable {
     let incomeDelta: Double
     let bankBalanceDelta: Double
+    let categoryPoolAvailableByIDDelta: [String: Double]
+    let monthlyCategoryIncomeByIDDelta: [String: Double]
     let allocatedBySubcategoryIDDelta: [String: Double]
     let spentBySubcategoryIDDelta: [String: Double]
     let monthlyIncomeBySubcategoryIDDelta: [String: Double]
@@ -290,6 +292,8 @@ struct BudgetOperationDelta: Codable, Hashable {
     init(
         incomeDelta: Double = 0,
         bankBalanceDelta: Double = 0,
+        categoryPoolAvailableByIDDelta: [String: Double] = [:],
+        monthlyCategoryIncomeByIDDelta: [String: Double] = [:],
         allocatedBySubcategoryIDDelta: [String: Double] = [:],
         spentBySubcategoryIDDelta: [String: Double] = [:],
         monthlyIncomeBySubcategoryIDDelta: [String: Double] = [:],
@@ -300,6 +304,8 @@ struct BudgetOperationDelta: Codable, Hashable {
     ) {
         self.incomeDelta = incomeDelta
         self.bankBalanceDelta = bankBalanceDelta
+        self.categoryPoolAvailableByIDDelta = categoryPoolAvailableByIDDelta
+        self.monthlyCategoryIncomeByIDDelta = monthlyCategoryIncomeByIDDelta
         self.allocatedBySubcategoryIDDelta = allocatedBySubcategoryIDDelta
         self.spentBySubcategoryIDDelta = spentBySubcategoryIDDelta
         self.monthlyIncomeBySubcategoryIDDelta = monthlyIncomeBySubcategoryIDDelta
@@ -312,6 +318,8 @@ struct BudgetOperationDelta: Codable, Hashable {
     private enum CodingKeys: String, CodingKey {
         case incomeDelta
         case bankBalanceDelta
+        case categoryPoolAvailableByIDDelta
+        case monthlyCategoryIncomeByIDDelta
         case allocatedBySubcategoryIDDelta
         case spentBySubcategoryIDDelta
         case monthlyIncomeBySubcategoryIDDelta
@@ -325,6 +333,8 @@ struct BudgetOperationDelta: Codable, Hashable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         incomeDelta = try container.decodeIfPresent(Double.self, forKey: .incomeDelta) ?? 0
         bankBalanceDelta = try container.decodeIfPresent(Double.self, forKey: .bankBalanceDelta) ?? 0
+        categoryPoolAvailableByIDDelta = try container.decodeIfPresent([String: Double].self, forKey: .categoryPoolAvailableByIDDelta) ?? [:]
+        monthlyCategoryIncomeByIDDelta = try container.decodeIfPresent([String: Double].self, forKey: .monthlyCategoryIncomeByIDDelta) ?? [:]
         allocatedBySubcategoryIDDelta = try container.decodeIfPresent([String: Double].self, forKey: .allocatedBySubcategoryIDDelta) ?? [:]
         spentBySubcategoryIDDelta = try container.decodeIfPresent([String: Double].self, forKey: .spentBySubcategoryIDDelta) ?? [:]
         monthlyIncomeBySubcategoryIDDelta = try container.decodeIfPresent([String: Double].self, forKey: .monthlyIncomeBySubcategoryIDDelta) ?? [:]
@@ -337,6 +347,8 @@ struct BudgetOperationDelta: Codable, Hashable {
     var isEmpty: Bool {
         abs(incomeDelta) <= 0.0001
             && abs(bankBalanceDelta) <= 0.0001
+            && categoryPoolAvailableByIDDelta.isEmpty
+            && monthlyCategoryIncomeByIDDelta.isEmpty
             && allocatedBySubcategoryIDDelta.isEmpty
             && spentBySubcategoryIDDelta.isEmpty
             && monthlyIncomeBySubcategoryIDDelta.isEmpty

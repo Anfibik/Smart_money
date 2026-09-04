@@ -3,6 +3,16 @@ import SwiftUI
 struct StartOnboardingFlowView: View {
     let onComplete: (StartOnboardingConfiguration) -> Void
 
+    @State private var budgetMode: AppBudgetMode
+
+    init(
+        budgetMode: AppBudgetMode = DeveloperBudgetConfiguration.onboardingMode,
+        onComplete: @escaping (StartOnboardingConfiguration) -> Void
+    ) {
+        _budgetMode = State(initialValue: budgetMode)
+        self.onComplete = onComplete
+    }
+
     @State private var currentStep = 1
     @State private var monthlyIncomeInput = ""
     @State private var capitalInput = ""
@@ -127,6 +137,8 @@ struct StartOnboardingFlowView: View {
 
     private var financesStep: some View {
         VStack(alignment: .leading, spacing: 14) {
+            budgetModePicker
+
             fieldCard {
                 inputField(
                     title: "Средний доход за месяц*",
@@ -203,6 +215,28 @@ struct StartOnboardingFlowView: View {
         }
     }
 
+    private var budgetModePicker: some View {
+        fieldCard {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Режим бюджета")
+                    .font(.subheadline.weight(.medium))
+
+                Picker("Режим бюджета", selection: $budgetMode) {
+                    ForEach(AppBudgetMode.allCases) { mode in
+                        Text(mode.title).tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+
+                Text(budgetMode.onboardingDescription)
+                    .font(.caption)
+                    .foregroundStyle(AppTheme.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .animation(.easeInOut(duration: 0.2), value: budgetMode)
+            }
+        }
+    }
+
     private var familyStep: some View {
         VStack(alignment: .leading, spacing: 14) {
             fieldCard {
@@ -240,6 +274,13 @@ struct StartOnboardingFlowView: View {
 
     private var customCardsStep: some View {
         VStack(alignment: .leading, spacing: 16) {
+            if budgetMode == .categoryPool {
+                infoCard(
+                    title: "Как работают карточки",
+                    text: "Обычные карточки не получают деньги заранее — они показывают, на что потрачен общий бюджет категории. Жильё создаёт отдельный резерв. Карточки раздела «Финансы» работают как прежде."
+                )
+            }
+
             if let preview {
                 let descriptors = builder.onboardingCardDescriptors(for: resolvedInput)
                 ForEach(preview.configuration.categoryBudgets) { budget in
@@ -295,6 +336,9 @@ struct StartOnboardingFlowView: View {
         if let preview, let capitalCoveragePlan {
             VStack(alignment: .leading, spacing: 14) {
                 incomeResultCard(preview: preview)
+                if preview.configuration.input.budgetMode == .categoryPool {
+                    sharedCategoryBudgetsResultCard(preview: preview)
+                }
                 freeCapitalResultCard(
                     plan: capitalCoveragePlan,
                     configuration: preview.configuration
@@ -304,6 +348,45 @@ struct StartOnboardingFlowView: View {
             }
         } else {
             validationText("Не удалось собрать итоговую конфигурацию. Проверьте введенные значения.")
+        }
+    }
+
+    private func sharedCategoryBudgetsResultCard(
+        preview: StartOnboardingPreview
+    ) -> some View {
+        let sharedAllocations = preview.distribution.categoryAllocations.filter {
+            $0.budgetBehavior == .sharedPool
+        }
+
+        return summarySectionCard(
+            title: "Бюджеты категорий",
+            systemImage: "rectangle.3.group.fill"
+        ) {
+            ForEach(sharedAllocations) { allocation in
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(allocation.type.title)
+                            .font(.subheadline.weight(.semibold))
+                        Spacer(minLength: 12)
+                        Text(currency(allocation.remainingAmount))
+                            .font(.subheadline.monospacedDigit().weight(.semibold))
+                    }
+
+                    CategoryBudgetIndicatorView(
+                        category: allocation,
+                        currencyCode: "UAH"
+                    )
+                }
+
+                if allocation.id != sharedAllocations.last?.id {
+                    summaryDivider
+                }
+            }
+
+            Text("После запуска доступная часть будет уменьшаться при тратах, а резерв жилья — по мере его оплаты.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -609,8 +692,8 @@ struct StartOnboardingFlowView: View {
         }
         let activeCards = displayedCards.filter { !$0.descriptor.isRecommended || $0.descriptor.isActive }
         let recommendedCards = displayedCards.filter { $0.descriptor.isRecommended && !$0.descriptor.isActive }
-        let totalIncome = preview?.distribution.income ?? 0
         let settledAmount = allocation.allocatedAmount
+        let usesSharedPool = allocation.budgetBehavior == .sharedPool
 
         return VStack(alignment: .leading, spacing: 12) {
             HStack {
@@ -622,9 +705,21 @@ struct StartOnboardingFlowView: View {
                     .foregroundStyle(.secondary)
             }
 
-            Text("Зачислено \(currency(settledAmount)) из \(currency(budget.monthlyAmount))")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
+            if usesSharedPool {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Бюджет категории: \(currency(settledAmount))")
+                        .font(.subheadline.weight(.semibold))
+
+                    CategoryBudgetIndicatorView(
+                        category: allocation,
+                        currencyCode: "UAH"
+                    )
+                }
+            } else {
+                Text("Зачислено \(currency(settledAmount)) из \(currency(budget.monthlyAmount))")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
 
             VStack(alignment: .leading, spacing: 10) {
                 Text("Текущие")
@@ -632,7 +727,11 @@ struct StartOnboardingFlowView: View {
                     .foregroundStyle(.secondary)
 
                 ForEach(activeCards) { card in
-                    onboardingSubcategoryCard(card, totalIncome: totalIncome)
+                    onboardingSubcategoryCard(
+                        card,
+                        totalIncome: preview?.distribution.income ?? 0,
+                        usesSharedPool: usesSharedPool
+                    )
                 }
             }
 
@@ -643,7 +742,11 @@ struct StartOnboardingFlowView: View {
                         .foregroundStyle(.secondary)
 
                     ForEach(recommendedCards) { card in
-                        onboardingSubcategoryCard(card, totalIncome: totalIncome)
+                        onboardingSubcategoryCard(
+                            card,
+                            totalIncome: preview?.distribution.income ?? 0,
+                            usesSharedPool: usesSharedPool
+                        )
                     }
                 }
             }
@@ -655,7 +758,8 @@ struct StartOnboardingFlowView: View {
 
     private func onboardingSubcategoryCard(
         _ card: OnboardingDisplayedCard,
-        totalIncome: Double
+        totalIncome: Double,
+        usesSharedPool: Bool
     ) -> some View {
         let descriptor = card.descriptor
         let allocation = card.allocation
@@ -673,21 +777,32 @@ struct StartOnboardingFlowView: View {
 
                 Spacer()
 
-                VStack(alignment: .trailing, spacing: 6) {
-                    HStack(spacing: 8) {
-                        Text("От дохода: \(percentText(incomeShare))")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.85)
-                    }
+                if !usesSharedPool {
+                    Text("От дохода: \(percentText(incomeShare))")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
                 }
             }
 
             VStack(alignment: .leading, spacing: 6) {
-                Text(cardCurrency(allocation?.allocatedAmount ?? 0, descriptor: descriptor))
+                if usesSharedPool, descriptor.moneyBehavior == .reservedExpense {
+                    Label(
+                        "Резерв: \(cardCurrency(allocation?.remainingAmount ?? 0, descriptor: descriptor))",
+                        systemImage: "lock.shield.fill"
+                    )
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(isInactiveRecommendation ? .secondary : .primary)
+                    .foregroundStyle(AppTheme.warning)
+                } else if usesSharedPool, descriptor.moneyBehavior == .expenseTracker {
+                    Label("Учёт расходов из бюджета категории", systemImage: "list.bullet.rectangle")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(isInactiveRecommendation ? .secondary : AppTheme.accent)
+                } else {
+                    Text(cardCurrency(allocation?.allocatedAmount ?? 0, descriptor: descriptor))
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(isInactiveRecommendation ? .secondary : .primary)
+                }
 
                 Text(descriptor.note ?? " ")
                     .font(.caption)
@@ -877,7 +992,7 @@ struct StartOnboardingFlowView: View {
         case 3:
             return "Выбор стратегии"
         case 4:
-            return "Карты потребностей"
+            return budgetMode == .categoryPool ? "Карточки расходов" : "Карты потребностей"
         default:
             return "Ваш финансовый план готов"
         }
@@ -886,15 +1001,21 @@ struct StartOnboardingFlowView: View {
     private var stepDescription: String {
         switch currentStep {
         case 1:
-            return "Введите данные для распределения стартового бюджета на потребности."
+            return budgetMode == .categoryPool
+                ? "Введите данные, чтобы рассчитать бюджеты категорий и обязательный резерв жилья."
+                : "Введите данные для распределения стартового бюджета на потребности."
         case 2:
             return "Эти параметры влияют на дополнительные расходы семьи."
         case 3:
             return "Выберите стратегию своего бюджета."
         case 4:
-            return "Ознакомься с картами потребностей и при необходимости добавь предлагаемые, тапнув по ним."
+            return budgetMode == .categoryPool
+                ? "Выберите карточки, по которым хотите видеть расходы. Деньги останутся в категориях до момента траты."
+                : "Ознакомься с картами потребностей и при необходимости добавь предлагаемые, тапнув по ним."
         default:
-            return "Посмотри, как распределятся доход и стартовый капитал."
+            return budgetMode == .categoryPool
+                ? "Проверь бюджеты категорий, резерв жилья и свободный капитал."
+                : "Посмотри, как распределятся доход и стартовый капитал."
         }
     }
 
@@ -968,6 +1089,7 @@ struct StartOnboardingFlowView: View {
 
     private var resolvedInput: StartOnboardingInput {
         StartOnboardingInput(
+            budgetMode: budgetMode,
             monthlyIncome: parsedDouble(monthlyIncomeInput),
             capital: parsedDouble(capitalInput),
             housingType: housingType,

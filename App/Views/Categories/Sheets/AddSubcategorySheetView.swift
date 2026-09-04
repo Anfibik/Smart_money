@@ -40,17 +40,29 @@ struct AddSubcategorySheetView: View {
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
 
-                    Text("Свободно: \(formattedPercent(max(0, freePercent)))%")
-                        .font(.subheadline)
-                        .foregroundColor(freePercent > 0 ? .secondary : AppTheme.negative)
+                    if !target.usesSharedCategoryBudget {
+                        Text("Свободно: \(formattedPercent(max(0, freePercent)))%")
+                            .font(.subheadline)
+                            .foregroundColor(freePercent > 0 ? .secondary : AppTheme.negative)
+                    }
 
-                    Text("Свободно денег: \(currency(freeMoney))")
-                        .font(.subheadline)
-                        .foregroundColor(freeMoney > 0 ? .secondary : AppTheme.negative)
-
-                    Text("Из них в свободном капитале: \(currency(bankAvailableAmount))")
+                    if target.usesSharedCategoryBudget {
+                        Label(
+                            "Карточка будет учитывать расходы из общего бюджета категории и не получит отдельный баланс.",
+                            systemImage: "rectangle.stack.badge.plus"
+                        )
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(AppTheme.accent)
+                        .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        Text("Свободно денег: \(currency(freeMoney))")
+                            .font(.subheadline)
+                            .foregroundColor(freeMoney > 0 ? .secondary : AppTheme.negative)
+
+                        Text("Из них в свободном капитале: \(currency(bankAvailableAmount))")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
 
                     if let coverageRequirement, requestedMinAmount > 0 {
                         coverageInfo(requirement: coverageRequirement)
@@ -62,7 +74,9 @@ struct AddSubcategorySheetView: View {
                             .foregroundStyle(AppTheme.negative)
                     }
 
-                    Text("Пользовательские карточки всегда создаются с низким приоритетом.")
+                    Text(target.usesSharedCategoryBudget
+                        ? "Новая карточка не изменит бюджет категории или резерв жилья."
+                        : "Пользовательские карточки всегда создаются с низким приоритетом.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
 
@@ -79,42 +93,46 @@ struct AddSubcategorySheetView: View {
                         .textFieldStyle(.roundedBorder)
                         .focused($isNameFocused)
 
-                    TextField("Основной процент*", text: $subcategoryPercentInput)
-                        .keyboardType(.decimalPad)
-                        .textFieldStyle(.roundedBorder)
+                    if !target.usesSharedCategoryBudget {
+                        TextField("Основной процент*", text: $subcategoryPercentInput)
+                            .keyboardType(.decimalPad)
+                            .textFieldStyle(.roundedBorder)
 
-                    if requestedPercent > freePercent, requestedPercent > 0 {
-                        Text("Превышение лимита: доступно не более \(formattedPercent(max(0, freePercent)))%.")
-                            .font(.caption)
-                            .foregroundStyle(AppTheme.negative)
+                        if requestedPercent > freePercent, requestedPercent > 0 {
+                            Text("Превышение лимита: доступно не более \(formattedPercent(max(0, freePercent)))%.")
+                                .font(.caption)
+                                .foregroundStyle(AppTheme.negative)
+                        }
                     }
 
-                    Toggle(
-                        "Обязательная минимальная сумма",
-                        isOn: $subcategoryRequiresMinimumAmount
-                    )
+                    if !target.usesSharedCategoryBudget {
+                        Toggle(
+                            "Обязательная минимальная сумма",
+                            isOn: $subcategoryRequiresMinimumAmount
+                        )
 
-                    CurrencyInput(
-                        text: $subcategoryMinAmountInput,
-                        placeholder: subcategoryRequiresMinimumAmount
-                            ? "Минимальная сумма*"
-                            : "Минимальная сумма (необязательно)",
-                        currencyCode: currencyCode,
-                        showsDoneButton: false
-                    )
+                        CurrencyInput(
+                            text: $subcategoryMinAmountInput,
+                            placeholder: subcategoryRequiresMinimumAmount
+                                ? "Минимальная сумма*"
+                                : "Минимальная сумма (необязательно)",
+                            currencyCode: currencyCode,
+                            showsDoneButton: false
+                        )
 
-                    if subcategoryRequiresMinimumAmount, requestedMinAmount <= 0 {
-                        Text("Укажите минимальную сумму, чтобы добавить карточку.")
-                            .font(.caption)
-                            .foregroundStyle(AppTheme.negative)
+                        if subcategoryRequiresMinimumAmount, requestedMinAmount <= 0 {
+                            Text("Укажите минимальную сумму, чтобы добавить карточку.")
+                                .font(.caption)
+                                .foregroundStyle(AppTheme.negative)
+                        }
+
+                        CurrencyInput(
+                            text: $subcategoryMaxAmountInput,
+                            placeholder: "Максимальная сумма",
+                            currencyCode: currencyCode,
+                            showsDoneButton: false
+                        )
                     }
-
-                    CurrencyInput(
-                        text: $subcategoryMaxAmountInput,
-                        placeholder: "Максимальная сумма",
-                        currencyCode: currencyCode,
-                        showsDoneButton: false
-                    )
 
                     Button("Добавить карточку") {
                         if let coverageRequirement, coverageRequirement.canCover {
@@ -204,7 +222,9 @@ struct AddSubcategorySheetView: View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Готовые карточки")
                 .font(.headline)
-            Text("Добавляются с параметрами, рассчитанными при стартовой настройке.")
+            Text(target.usesSharedCategoryBudget
+                ? "Добавляются как карточки учёта расходов без отдельного баланса."
+                : "Добавляются с параметрами, рассчитанными при стартовой настройке.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
 

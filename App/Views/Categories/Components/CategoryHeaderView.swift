@@ -30,27 +30,36 @@ struct CategoryHeaderView: View {
     }
 
     private var categoryHeader: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Text(category.type.title)
-                .font(.headline)
-                .lineLimit(1)
-                .minimumScaleFactor(0.82)
+        VStack(spacing: categoryUsesSharedPool ? 9 : 0) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(category.type.title)
+                    .font(.headline)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.82)
 
-            Text("\(category.percentage, specifier: "%.0f")%")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+                Text("\(category.percentage, specifier: "%.0f")%")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
 
-            Spacer(minLength: 8)
+                Spacer(minLength: 8)
 
-            Text(currency(categoryRemaining))
-                .font(.subheadline.weight(.semibold))
-                .monospacedDigit()
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
+                Text(currency(categoryRemaining))
+                    .font(.subheadline.weight(.semibold))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
 
-            Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
-                .foregroundStyle(.secondary)
+                Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
+                    .foregroundStyle(.secondary)
+            }
+
+            if categoryUsesSharedPool {
+                CategoryBudgetIndicatorView(
+                    category: category,
+                    currencyCode: currencyCode
+                )
+            }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
@@ -58,51 +67,59 @@ struct CategoryHeaderView: View {
     }
 
     private var fullHeader: some View {
-        HStack(alignment: .top, spacing: 8) {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(category.type.title)
-                        .font(.headline)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.82)
+        VStack(spacing: categoryUsesSharedPool ? 10 : 0) {
+            HStack(alignment: .top, spacing: 8) {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(category.type.title)
+                            .font(.headline)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.82)
 
-                    Text("\(category.percentage, specifier: "%.0f")%")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        Text("\(category.percentage, specifier: "%.0f")%")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+
+                    Text(currency(categoryRemaining))
+                        .font(.subheadline.weight(.semibold))
+                        .monospacedDigit()
                         .lineLimit(1)
+                        .minimumScaleFactor(0.72)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
 
-                Text(currency(categoryRemaining))
-                    .font(.subheadline.weight(.semibold))
-                    .monospacedDigit()
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.72)
+                Divider()
+                    .overlay(AppTheme.mutedIcon.opacity(0.55))
+                    .frame(height: 62)
+
+                Grid(alignment: .trailing, horizontalSpacing: 4, verticalSpacing: 6) {
+                    metricRow(
+                        label: "Остаток:",
+                        value: currency(categoryPreviousMonthBalance),
+                        color: .secondary
+                    )
+                    metricRow(
+                        label: "Доход:",
+                        value: "+ \(currency(categoryMonthlyIncome))",
+                        color: AppTheme.positive
+                    )
+                    metricRow(
+                        label: "Расход:",
+                        value: "- \(currency(categoryMonthlyExpense))",
+                        color: AppTheme.negative
+                    )
+                }
+                .layoutPriority(1)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
 
-            Divider()
-                .overlay(AppTheme.mutedIcon.opacity(0.55))
-                .frame(height: 62)
-
-            Grid(alignment: .trailing, horizontalSpacing: 4, verticalSpacing: 6) {
-                metricRow(
-                    label: "Остаток:",
-                    value: currency(categoryPreviousMonthBalance),
-                    color: .secondary
-                )
-                metricRow(
-                    label: "Доход:",
-                    value: "+ \(currency(categoryMonthlyIncome))",
-                    color: AppTheme.positive
-                )
-                metricRow(
-                    label: "Расход:",
-                    value: "- \(currency(categoryMonthlyExpense))",
-                    color: AppTheme.negative
+            if categoryUsesSharedPool {
+                CategoryBudgetIndicatorView(
+                    category: category,
+                    currencyCode: currencyCode
                 )
             }
-            .layoutPriority(1)
-
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 14)
@@ -111,6 +128,10 @@ struct CategoryHeaderView: View {
 
     private func currency(_ value: Double) -> String {
         AppCurrencyFormatter.string(value, currencyCode: currencyCode)
+    }
+
+    private var categoryUsesSharedPool: Bool {
+        category.budgetBehavior == .sharedPool
     }
 
     private func metricRow(label: String, value: String, color: Color) -> some View {

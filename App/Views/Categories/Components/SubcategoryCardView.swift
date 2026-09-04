@@ -38,8 +38,14 @@ struct SubcategoryCardView: View {
             maxHeight: 96,
             alignment: .topLeading
         )
-        .background(AppTheme.cardBackground)
+        .background(cardBackground)
         .clipShape(RoundedRectangle(cornerRadius: 10))
+        .overlay {
+            if let roleColor {
+                RoundedRectangle(cornerRadius: 10)
+                    .stroke(roleColor.opacity(0.5), lineWidth: 1)
+            }
+        }
         .contentShape(Rectangle())
         .highPriorityGesture(
             TapGesture(count: 2).onEnded {
@@ -71,14 +77,8 @@ struct SubcategoryCardView: View {
 
             Spacer(minLength: 4)
 
-            Text(currencyString(subcategory.remainingAmount))
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.55)
-                .allowsTightening(true)
-                .frame(maxWidth: .infinity, alignment: .center)
-                .padding(.bottom, 6)
+            compactAmount
+                .padding(.bottom, 5)
         }
         .padding(.horizontal, 6)
         .overlay(alignment: .topTrailing) {
@@ -87,6 +87,41 @@ struct SubcategoryCardView: View {
     }
 
     private var detailSide: some View {
+        Group {
+            switch subcategory.moneyBehavior {
+            case .expenseTracker:
+                trackerDetailSide
+            case .reservedExpense:
+                reserveDetailSide
+            case .allocatedExpense, .financeAccount:
+                allocatedDetailSide
+            }
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 4)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private var compactAmount: some View {
+        VStack(spacing: 1) {
+            Text(compactAmountTitle)
+                .font(.system(size: 8, weight: .medium))
+                .foregroundStyle(roleColor ?? .secondary)
+                .lineLimit(1)
+
+            Text(currencyString(compactAmountValue))
+                .font(.caption2.weight(.medium))
+                .foregroundStyle(roleColor ?? .secondary)
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.55)
+                .allowsTightening(true)
+        }
+        .frame(maxWidth: .infinity, alignment: .center)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var allocatedDetailSide: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text("Текущий месяц")
                 .font(.caption2.weight(.semibold))
@@ -119,9 +154,53 @@ struct SubcategoryCardView: View {
             dividerLine
             minimumRow
         }
-        .padding(.horizontal, 6)
-        .padding(.vertical, 4)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private var trackerDetailSide: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text("Потрачено за месяц")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.secondary)
+
+            Text(currencyString(subcategory.monthlyExpenseAmount))
+                .font(.caption.weight(.bold))
+                .foregroundStyle(AppTheme.negative)
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.65)
+
+            Spacer(minLength: 0)
+            dividerLine
+            Label("Из бюджета категории", systemImage: "arrow.down.right")
+                .font(.system(size: 8, weight: .medium))
+                .foregroundStyle(AppTheme.accent)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+        }
+    }
+
+    private var reserveDetailSide: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("Резерв")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(AppTheme.warning)
+
+            Text(currencyString(subcategory.remainingAmount))
+                .font(.caption.weight(.bold))
+                .foregroundStyle(AppTheme.warning)
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.65)
+
+            detailMetricRow(
+                title: "-",
+                value: currencyString(subcategory.monthlyExpenseAmount),
+                symbolColor: AppTheme.negative,
+                valueColor: AppTheme.negative
+            )
+            dividerLine
+            minimumRow
+        }
     }
 
     @ViewBuilder
@@ -179,6 +258,42 @@ struct SubcategoryCardView: View {
         case .negative:
             return AppTheme.negative
         }
+    }
+
+    private var compactAmountTitle: String {
+        switch subcategory.moneyBehavior {
+        case .expenseTracker:
+            return "ПОТРАЧЕНО"
+        case .reservedExpense:
+            return "РЕЗЕРВ"
+        case .allocatedExpense, .financeAccount:
+            return "ОСТАТОК"
+        }
+    }
+
+    private var compactAmountValue: Double {
+        switch subcategory.moneyBehavior {
+        case .expenseTracker:
+            return subcategory.monthlyExpenseAmount
+        case .reservedExpense, .allocatedExpense, .financeAccount:
+            return subcategory.remainingAmount
+        }
+    }
+
+    private var roleColor: Color? {
+        switch subcategory.moneyBehavior {
+        case .expenseTracker:
+            return AppTheme.accent
+        case .reservedExpense:
+            return AppTheme.warning
+        case .allocatedExpense, .financeAccount:
+            return nil
+        }
+    }
+
+    private var cardBackground: Color {
+        guard let roleColor else { return AppTheme.cardBackground }
+        return AppTheme.cardBackground.opacity(0.96).mix(with: roleColor, by: 0.04)
     }
 
     private var minimumRow: some View {

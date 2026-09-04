@@ -108,6 +108,7 @@ struct StartCustomCardInput: Codable, Hashable, Identifiable {
 }
 
 struct StartOnboardingDraft: Hashable {
+    var budgetMode: AppBudgetMode = DeveloperBudgetConfiguration.onboardingMode
     var monthlyIncome: Double = 0
     var capital: Double = 0
     var housingType: SetupHousingType = .rented
@@ -128,6 +129,7 @@ struct StartOnboardingDraft: Hashable {
 
     func resolvedInput() -> StartOnboardingInput {
         StartOnboardingInput(
+            budgetMode: budgetMode,
             monthlyIncome: monthlyIncome,
             capital: capital,
             housingType: housingType,
@@ -150,6 +152,7 @@ struct StartOnboardingDraft: Hashable {
 }
 
 struct StartOnboardingInput: Codable, Hashable {
+    let budgetMode: AppBudgetMode
     let monthlyIncome: Double
     let capital: Double
     let housingType: SetupHousingType
@@ -169,6 +172,7 @@ struct StartOnboardingInput: Codable, Hashable {
     let foreignCurrencyAmount: Double
 
     init(
+        budgetMode: AppBudgetMode = .classic,
         monthlyIncome: Double,
         capital: Double,
         housingType: SetupHousingType,
@@ -187,6 +191,7 @@ struct StartOnboardingInput: Codable, Hashable {
         foreignCurrency: ForeignCurrencyType = .usd,
         foreignCurrencyAmount: Double = 0
     ) {
+        self.budgetMode = budgetMode
         self.monthlyIncome = max(0, monthlyIncome)
         self.capital = capital
         self.housingType = housingType
@@ -231,6 +236,7 @@ struct StartOnboardingInput: Codable, Hashable {
 
     func roundedForInitialFormation() -> StartOnboardingInput {
         StartOnboardingInput(
+            budgetMode: budgetMode,
             monthlyIncome: Self.roundToWholeHryvnia(monthlyIncome),
             capital: Self.roundToWholeHryvnia(capital),
             housingType: housingType,
@@ -298,6 +304,7 @@ struct StartSystemCardDescriptor: Identifiable, Hashable {
     let maxLimit: Double?
     let priority: SubcategoryPriorityLevel
     let fundingMode: SubcategoryFundingMode
+    let moneyBehavior: CardMoneyBehavior
     let balanceCurrencyCode: String?
     let isRecommended: Bool
     let isActive: Bool

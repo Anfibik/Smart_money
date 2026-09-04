@@ -283,6 +283,9 @@ struct Subcategory: Identifiable, Codable, Hashable {
     /// Ручные карточки не участвуют в автоматическом распределении гривневого бюджета.
     var fundingMode: SubcategoryFundingMode
 
+    /// Определяет, как карточка взаимодействует с деньгами родительской категории.
+    let moneyBehavior: CardMoneyBehavior
+
     /// Валюта остатка ручной карточки. Для обычных карточек используется валюта бюджета.
     var balanceCurrencyCode: String?
 
@@ -303,6 +306,7 @@ struct Subcategory: Identifiable, Codable, Hashable {
         maxLimit: Double? = nil,
         priority: Int = 1,
         fundingMode: SubcategoryFundingMode = .automatic,
+        moneyBehavior: CardMoneyBehavior = .allocatedExpense,
         balanceCurrencyCode: String? = nil,
         spentAmount: Double = 0
     ) {
@@ -333,6 +337,7 @@ struct Subcategory: Identifiable, Codable, Hashable {
         self.maxLimit = isCurrencyCard ? nil : maxLimit
         self.priority = priority
         self.fundingMode = isCurrencyCard ? .manualOnly : fundingMode
+        self.moneyBehavior = isCurrencyCard ? .financeAccount : moneyBehavior
         self.balanceCurrencyCode = isCurrencyCard
             ? (balanceCurrencyCode ?? ForeignCurrencyType.usd.rawValue)
             : balanceCurrencyCode
@@ -357,6 +362,7 @@ struct Subcategory: Identifiable, Codable, Hashable {
         case maxLimit
         case priority
         case fundingMode
+        case moneyBehavior
         case balanceCurrencyCode
         case spentAmount
     }
@@ -383,6 +389,13 @@ struct Subcategory: Identifiable, Codable, Hashable {
         maxLimit = try container.decodeIfPresent(Double.self, forKey: .maxLimit)
         priority = try container.decodeIfPresent(Int.self, forKey: .priority) ?? 1
         fundingMode = try container.decodeIfPresent(SubcategoryFundingMode.self, forKey: .fundingMode) ?? .automatic
+        let decodedMoneyBehavior = try container.decodeIfPresent(
+            CardMoneyBehavior.self,
+            forKey: .moneyBehavior
+        )
+        moneyBehavior = systemKey == .currency
+            ? .financeAccount
+            : (decodedMoneyBehavior ?? .allocatedExpense)
         balanceCurrencyCode = try container.decodeIfPresent(String.self, forKey: .balanceCurrencyCode)
         spentAmount = try container.decodeIfPresent(Double.self, forKey: .spentAmount) ?? 0
 
@@ -422,6 +435,7 @@ struct Subcategory: Identifiable, Codable, Hashable {
         try container.encodeIfPresent(maxLimit, forKey: .maxLimit)
         try container.encode(priority, forKey: .priority)
         try container.encode(fundingMode, forKey: .fundingMode)
+        try container.encode(moneyBehavior, forKey: .moneyBehavior)
         try container.encodeIfPresent(balanceCurrencyCode, forKey: .balanceCurrencyCode)
         try container.encode(spentAmount, forKey: .spentAmount)
     }

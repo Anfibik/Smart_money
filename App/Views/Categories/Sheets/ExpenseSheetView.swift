@@ -161,8 +161,11 @@ struct ExpenseSheetView<ManagementDestination: View>: View {
 
     private var availabilityCard: some View {
         HStack(spacing: 10) {
-            availabilityPill(title: "Карточка", value: currency(availableFromSubcategory))
-            if !isManualOnly {
+            availabilityPill(
+                title: target.usesSharedCategoryBudget ? "Доступно в категории" : "Карточка",
+                value: currency(availableFromSubcategory)
+            )
+            if !isManualOnly && !target.usesSharedCategoryBudget {
                 availabilityPill(title: "Свободный капитал", value: currency(bankAvailableAmount))
             }
         }
@@ -314,11 +317,11 @@ struct ExpenseSheetView<ManagementDestination: View>: View {
 
     private var fundingBreakdownArea: some View {
         VStack(spacing: 12) {
-            Text(isManualOnly ? "Списание с валютного баланса" : "Порядок списания")
+            Text(fundingBreakdownTitle)
                 .font(.subheadline.weight(.semibold))
                 .frame(maxWidth: .infinity, alignment: .center)
 
-            if !isManualOnly {
+            if !isManualOnly && !target.usesSharedCategoryBudget {
                 Picker("Порядок списания", selection: $fundingStrategy) {
                     ForEach(ExpenseFundingStrategy.allCases) { strategy in
                         Text(shortFundingStrategyTitle(strategy)).tag(strategy)
@@ -347,6 +350,16 @@ struct ExpenseSheetView<ManagementDestination: View>: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(AppTheme.panelBackground)
         .clipShape(RoundedRectangle(cornerRadius: 16))
+    }
+
+    private var fundingBreakdownTitle: String {
+        if isManualOnly {
+            return "Списание с валютного баланса"
+        }
+        if target.usesSharedCategoryBudget {
+            return "Списание из бюджета категории"
+        }
+        return "Порядок списания"
     }
 
     private var emptyFundingBreakdownState: some View {
@@ -425,6 +438,8 @@ struct ExpenseSheetView<ManagementDestination: View>: View {
         switch kind {
         case .selectedCard:
             return "Выбранная карточка"
+        case .categoryPool:
+            return "Из общего бюджета категории"
         case .automaticCategoryCard:
             return "Автоматически из свободного остатка"
         case .freeCapital:
@@ -438,6 +453,8 @@ struct ExpenseSheetView<ManagementDestination: View>: View {
         switch kind {
         case .selectedCard:
             return .accentColor
+        case .categoryPool:
+            return AppTheme.info
         case .automaticCategoryCard:
             return AppTheme.info
         case .freeCapital:

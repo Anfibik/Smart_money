@@ -276,7 +276,9 @@ struct ContentView: View {
             }
         }
         .fullScreenCover(isPresented: $isShowingInitialSetup) {
-            StartOnboardingFlowView { configuration in
+            StartOnboardingFlowView(
+                budgetMode: DeveloperBudgetConfiguration.onboardingMode
+            ) { configuration in
                 budgetViewModel.applyStartOnboardingConfiguration(configuration)
                 hasCompletedStartOnboarding = true
                 isShowingInitialSetup = false

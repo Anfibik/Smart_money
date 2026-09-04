@@ -14,6 +14,7 @@ struct SubcategoryAllocation: Identifiable, Hashable {
     let maxLimit: Double?
     let priority: Int
     let fundingMode: SubcategoryFundingMode
+    let moneyBehavior: CardMoneyBehavior
     let balanceCurrencyCode: String?
     let percentage: Double
     let allocatedAmount: Double
@@ -35,7 +36,15 @@ struct CategoryAllocation: Identifiable, Hashable {
     let id: UUID
     let type: ExpenseCategoryType
     let percentage: Double
+    let budgetBehavior: CategoryBudgetBehavior
     let allocatedAmount: Double
+    let availableAmount: Double
+    let reservedAmount: Double
+    let spentAmount: Double
+    let remainingAmount: Double
+    let monthlyIncomeAmount: Double
+    let monthlyExpenseAmount: Double
+    let monthlyOtherOutgoingAmount: Double
     let lastIncomeToBankAmount: Double
     let subcategoryAllocations: [SubcategoryAllocation]
     let deficitAmount: Double

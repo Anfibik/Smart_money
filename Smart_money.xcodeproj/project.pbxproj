@@ -27,6 +27,7 @@
 		9F5000000000000000000011 /* Smart_moneyTests/ExpenseFundingPreviewTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F5000000000000000000001 /* Smart_moneyTests/ExpenseFundingPreviewTests.swift */; };
 		9F6000000000000000000011 /* Smart_moneyTests/AppPerformanceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F6000000000000000000001 /* Smart_moneyTests/AppPerformanceTests.swift */; };
 		9F7000000000000000000011 /* Smart_moneyTests/HistoryPresentationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F7000000000000000000001 /* Smart_moneyTests/HistoryPresentationTests.swift */; };
+		9F8000000000000000000011 /* Smart_moneyTests/CategoryBudgetIndicatorMetricsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F8000000000000000000001 /* Smart_moneyTests/CategoryBudgetIndicatorMetricsTests.swift */; };
 		D59408438CAE607A2E27861B /* Subcategory.swift in Sources */ = {isa = PBXBuildFile; fileRef = C30426740402C6030D9761AB /* Subcategory.swift */; };
 		FF92C2D40D418C772B6AEA21 /* ExpenseCategory.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84F789F08C8A61DA8D593CAE /* ExpenseCategory.swift */; };
 /* End PBXBuildFile section */
@@ -62,6 +63,7 @@
 		9F5000000000000000000001 /* Smart_moneyTests/ExpenseFundingPreviewTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Smart_moneyTests/ExpenseFundingPreviewTests.swift; sourceTree = "<group>"; };
 		9F6000000000000000000001 /* Smart_moneyTests/AppPerformanceTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Smart_moneyTests/AppPerformanceTests.swift; sourceTree = "<group>"; };
 		9F7000000000000000000001 /* Smart_moneyTests/HistoryPresentationTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Smart_moneyTests/HistoryPresentationTests.swift; sourceTree = "<group>"; };
+		9F8000000000000000000001 /* Smart_moneyTests/CategoryBudgetIndicatorMetricsTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Smart_moneyTests/CategoryBudgetIndicatorMetricsTests.swift; sourceTree = "<group>"; };
 		A4EA6E222F4122E2007853A7 /* Smart_money.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Smart_money.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		C30426740402C6030D9761AB /* Subcategory.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Subcategory.swift; path = App/Models/Subcategory.swift; sourceTree = SOURCE_ROOT; };
 		D6C56C36F70846C13E836257 /* XCTest.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = XCTest.framework; path = System/Library/Frameworks/XCTest.framework; sourceTree = "<group>"; };
@@ -118,6 +120,7 @@
 				9F5000000000000000000001 /* Smart_moneyTests/ExpenseFundingPreviewTests.swift */,
 				9F6000000000000000000001 /* Smart_moneyTests/AppPerformanceTests.swift */,
 				9F7000000000000000000001 /* Smart_moneyTests/HistoryPresentationTests.swift */,
+				9F8000000000000000000001 /* Smart_moneyTests/CategoryBudgetIndicatorMetricsTests.swift */,
 				F69A833A769D5551D00E9C0F /* BudgetAllocationEngine.swift */,
 			);
 			name = Smart_moneyTests;
@@ -276,6 +279,7 @@
 				9F5000000000000000000011 /* Smart_moneyTests/ExpenseFundingPreviewTests.swift in Sources */,
 				9F6000000000000000000011 /* Smart_moneyTests/AppPerformanceTests.swift in Sources */,
 				9F7000000000000000000011 /* Smart_moneyTests/HistoryPresentationTests.swift in Sources */,
+				9F8000000000000000000011 /* Smart_moneyTests/CategoryBudgetIndicatorMetricsTests.swift in Sources */,
 				8B1646BD2C951951E1BEE230 /* BudgetAllocationEngine.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

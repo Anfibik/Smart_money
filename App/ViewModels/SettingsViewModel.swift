@@ -15,6 +15,7 @@ final class SettingsViewModel: ObservableObject {
     }
 
     func updateAllSettings(_ newSettings: BudgetSettings) {
+        guard newSettings.budgetMode == settings.budgetMode else { return }
         settings = newSettings
     }
 
@@ -88,7 +89,8 @@ final class SettingsViewModel: ObservableObject {
             fixedMinimumPercentage: nil,
             minLimit: minLimit.map { max(0, $0) },
             maxLimit: maxLimit.map { max(0, $0) },
-            priority: max(1, priority)
+            priority: max(1, priority),
+            moneyBehavior: categoryType.defaultCardMoneyBehavior(for: settings.budgetMode)
         )
 
         settings.categories[categoryIndex].subcategories.append(newSubcategory)

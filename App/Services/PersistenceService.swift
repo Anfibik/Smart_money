@@ -4,6 +4,8 @@ struct BudgetPersistedState: Codable {
     let income: Double
     let lastIncomeAmount: Double
     let settings: BudgetSettings
+    let categoryPoolAvailableByID: [String: Double]
+    let monthlyCategoryIncomeByID: [String: Double]
     let allocatedBySubcategoryID: [String: Double]
     let categoryTargetBaselineByID: [String: Double]
     let lastIncomeToBankByCategoryID: [String: Double]
@@ -19,6 +21,8 @@ struct BudgetPersistedState: Codable {
         income: Double,
         lastIncomeAmount: Double,
         settings: BudgetSettings,
+        categoryPoolAvailableByID: [String: Double] = [:],
+        monthlyCategoryIncomeByID: [String: Double] = [:],
         allocatedBySubcategoryID: [String: Double],
         categoryTargetBaselineByID: [String: Double],
         lastIncomeToBankByCategoryID: [String: Double],
@@ -33,6 +37,8 @@ struct BudgetPersistedState: Codable {
         self.income = income
         self.lastIncomeAmount = lastIncomeAmount
         self.settings = settings
+        self.categoryPoolAvailableByID = categoryPoolAvailableByID
+        self.monthlyCategoryIncomeByID = monthlyCategoryIncomeByID
         self.allocatedBySubcategoryID = allocatedBySubcategoryID
         self.categoryTargetBaselineByID = categoryTargetBaselineByID
         self.lastIncomeToBankByCategoryID = lastIncomeToBankByCategoryID
@@ -49,6 +55,8 @@ struct BudgetPersistedState: Codable {
         case income
         case lastIncomeAmount
         case settings
+        case categoryPoolAvailableByID
+        case monthlyCategoryIncomeByID
         case allocatedBySubcategoryID
         case categoryTargetBaselineByID
         case lastIncomeToBankByCategoryID
@@ -66,6 +74,8 @@ struct BudgetPersistedState: Codable {
         income = try container.decode(Double.self, forKey: .income)
         lastIncomeAmount = try container.decode(Double.self, forKey: .lastIncomeAmount)
         settings = try container.decode(BudgetSettings.self, forKey: .settings)
+        categoryPoolAvailableByID = try container.decodeIfPresent([String: Double].self, forKey: .categoryPoolAvailableByID) ?? [:]
+        monthlyCategoryIncomeByID = try container.decodeIfPresent([String: Double].self, forKey: .monthlyCategoryIncomeByID) ?? [:]
         allocatedBySubcategoryID = try container.decode([String: Double].self, forKey: .allocatedBySubcategoryID)
         categoryTargetBaselineByID = try container.decode([String: Double].self, forKey: .categoryTargetBaselineByID)
         lastIncomeToBankByCategoryID = try container.decode([String: Double].self, forKey: .lastIncomeToBankByCategoryID)

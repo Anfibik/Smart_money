@@ -14,6 +14,29 @@ final class BudgetAllocationEngine {
         lastIncomeToBankByCategoryID: inout [UUID: Double],
         lastBankAutoDistributedBySubcategoryID: inout [UUID: Double]
     ) {
+        var unusedCategoryPoolAvailableByID: [UUID: Double] = [:]
+        applyIncomeDelta(
+            deltaIncome,
+            settings: settings,
+            categoryTargetBaselineByID: &categoryTargetBaselineByID,
+            categoryPoolAvailableByID: &unusedCategoryPoolAvailableByID,
+            allocatedBySubcategoryID: &allocatedBySubcategoryID,
+            bankBalance: &bankBalance,
+            lastIncomeToBankByCategoryID: &lastIncomeToBankByCategoryID,
+            lastBankAutoDistributedBySubcategoryID: &lastBankAutoDistributedBySubcategoryID
+        )
+    }
+
+    func applyIncomeDelta(
+        _ deltaIncome: Double,
+        settings: BudgetSettings,
+        categoryTargetBaselineByID: inout [UUID: Double],
+        categoryPoolAvailableByID: inout [UUID: Double],
+        allocatedBySubcategoryID: inout [UUID: Double],
+        bankBalance: inout Double,
+        lastIncomeToBankByCategoryID: inout [UUID: Double],
+        lastBankAutoDistributedBySubcategoryID: inout [UUID: Double]
+    ) {
         guard deltaIncome > 0.0001 else { return }
 
         let totalCategoryPercentage = settings.categories.reduce(0.0) {
@@ -34,6 +57,23 @@ final class BudgetAllocationEngine {
             }
 
             var categoryRemainder = categoryDelta
+
+            if category.budgetBehavior == .sharedPool {
+                let reserveNeeds = minimumDeficitNeeds(
+                    for: category,
+                    allocatedBySubcategoryID: allocatedBySubcategoryID
+                )
+                distributeIncomeAcrossMinimums(
+                    amount: &categoryRemainder,
+                    categoryType: category.type,
+                    needs: reserveNeeds,
+                    allocatedBySubcategoryID: &allocatedBySubcategoryID
+                )
+                categoryPoolAvailableByID[category.id, default: 0] += categoryRemainder
+                lastIncomeToBankByCategoryID[category.id] = 0
+                continue
+            }
+
             let minimumNeeds = minimumDeficitNeeds(
                 for: category,
                 allocatedBySubcategoryID: allocatedBySubcategoryID
@@ -335,7 +375,8 @@ final class BudgetAllocationEngine {
     }
 
     func minimumFloorForRebalance(for subcategory: Subcategory) -> Double {
-        guard subcategory.participatesInAutomaticAllocation else { return 0 }
+        guard subcategory.participatesInAutomaticAllocation,
+              subcategory.moneyBehavior != .expenseTracker else { return 0 }
         let cap = maxCap(for: subcategory)
         let minLimitTarget = min(max(0, subcategory.minLimit ?? 0), cap)
         guard minLimitTarget > 0 else { return 0 }

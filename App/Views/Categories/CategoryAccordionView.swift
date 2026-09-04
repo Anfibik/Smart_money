@@ -281,13 +281,16 @@ struct CategoryAccordionView: View {
             let availableForCard = maxAllowedPercentForEdit(target: editTarget)
             let availableMoneyForCard = maxAllowedMoneyForEdit(target: editTarget)
             let currentRemaining = currentRemainingForEdit(target: editTarget)
+            let currentExpenseAvailability = expenseAvailability(for: target)
             let currentMaxLimit = currentMaxLimitForEdit(target: editTarget)
 
             ExpenseSheetView(
                 target: target,
                 currencyCode: target.currencyCode,
-                currentCardAmount: currentRemaining,
-                bankAvailableAmount: target.isManualOnly ? 0 : bankAvailableAmount,
+                currentCardAmount: currentExpenseAvailability,
+                bankAvailableAmount: target.isManualOnly || target.usesSharedCategoryBudget
+                    ? 0
+                    : bankAvailableAmount,
                 isManualOnly: target.isManualOnly,
                 coverageRequirement: coverageRequirement,
                 fundingPreview: fundingPreview,
@@ -482,17 +485,12 @@ struct CategoryAccordionView: View {
     @ViewBuilder
     private var categoryRows: some View {
         ForEach(distribution.categoryAllocations) { category in
-            let automaticCards = category.subcategoryAllocations.filter(\.participatesInAutomaticAllocation)
-            let categoryRemaining = automaticCards.reduce(0) { $0 + $1.remainingAmount }
-            let categoryMonthlyIncome = automaticCards.reduce(0) { $0 + $1.monthlyIncomeAmount }
-            let categoryMonthlyExpense = automaticCards.reduce(0) { $0 + $1.monthlyExpenseAmount }
-            let categoryMonthlyOutgoing = automaticCards.reduce(0) { $0 + $1.monthlyOtherOutgoingAmount }
             let categoryPreviousMonthBalance = max(
                 0,
-                categoryRemaining
-                    - categoryMonthlyIncome
-                    + categoryMonthlyExpense
-                    + categoryMonthlyOutgoing
+                category.remainingAmount
+                    - category.monthlyIncomeAmount
+                    + category.monthlyExpenseAmount
+                    + category.monthlyOtherOutgoingAmount
             )
             let isCategoryExpanded = isExpanded(category.id)
 
@@ -500,9 +498,9 @@ struct CategoryAccordionView: View {
                 CategoryHeaderView(
                     category: category,
                     currencyCode: currencyCode,
-                    categoryRemaining: categoryRemaining,
-                    categoryMonthlyExpense: categoryMonthlyExpense,
-                    categoryMonthlyIncome: categoryMonthlyIncome,
+                    categoryRemaining: category.remainingAmount,
+                    categoryMonthlyExpense: category.monthlyExpenseAmount,
+                    categoryMonthlyIncome: category.monthlyIncomeAmount,
                     categoryPreviousMonthBalance: categoryPreviousMonthBalance,
                     isExpanded: isCategoryExpanded,
                     useCompactLayout: !isStatisticsMode,
@@ -617,6 +615,10 @@ struct CategoryAccordionView: View {
             subcategoryID: subcategory.id,
             subcategoryName: subcategory.name,
             currencyCode: subcategory.balanceCurrencyCode ?? currencyCode,
+            budgetBehavior: distribution.categoryAllocations
+                .first(where: { $0.type == categoryType })?
+                .budgetBehavior ?? .allocatedToCards,
+            moneyBehavior: subcategory.moneyBehavior,
             editTarget: editTarget
         )
         expenseInput = ""
@@ -660,18 +662,30 @@ struct CategoryAccordionView: View {
             isRequired: subcategory.isRequired,
             minimumRequirementIsLocked: subcategory.systemKey?.requiresPermanentMinimumAmount == true,
             fundingMode: subcategory.fundingMode,
+            budgetBehavior: distribution.categoryAllocations
+                .first(where: { $0.type == categoryType })?
+                .budgetBehavior ?? .allocatedToCards,
+            moneyBehavior: subcategory.moneyBehavior,
             currencyCode: subcategory.balanceCurrencyCode ?? currencyCode
         )
     }
 
     private func openAddSubcategorySheet(for category: CategoryAllocation) {
         subcategoryNameInput = ""
-        subcategoryPercentInput = ""
+        let availablePercentage = maxAllowedPercentForAdd(categoryType: category.type)
+        subcategoryPercentInput = category.budgetBehavior == .sharedPool && availablePercentage > 0
+            ? String(format: "%.2f", min(1, availablePercentage)).replacingOccurrences(of: ".00", with: "")
+            : ""
         subcategoryMinAmountInput = ""
         subcategoryMaxAmountInput = ""
         subcategoryRequiresMinimumAmount = false
         subcategoryIconName = SubcategoryIconCatalog.selectableSymbols.first ?? SubcategoryIconCatalog.fallbackSymbol
-        addSubcategoryTarget = AddSubcategoryTarget(id: category.id, type: category.type, title: category.type.title)
+        addSubcategoryTarget = AddSubcategoryTarget(
+            id: category.id,
+            type: category.type,
+            title: category.type.title,
+            budgetBehavior: category.budgetBehavior
+        )
     }
 
     private func createSubcategory(for target: AddSubcategoryTarget) {
@@ -917,6 +931,25 @@ struct CategoryAccordionView: View {
             .remainingAmount ?? 0
     }
 
+    private func expenseAvailability(for target: ExpenseTarget) -> Double {
+        guard let category = distribution.categoryAllocations.first(where: {
+            $0.type == target.categoryType
+        }) else { return 0 }
+
+        guard target.usesSharedCategoryBudget else {
+            return category.subcategoryAllocations
+                .first(where: { $0.id == target.subcategoryID })?
+                .remainingAmount ?? 0
+        }
+
+        let reservedAmount = target.moneyBehavior == .reservedExpense
+            ? category.subcategoryAllocations
+                .first(where: { $0.id == target.subcategoryID })?
+                .remainingAmount ?? 0
+            : 0
+        return category.availableAmount + reservedAmount
+    }
+
     private func currentMaxLimitForEdit(target: EditSubcategoryTarget) -> Double? {
         distribution.categoryAllocations
             .first(where: { $0.type == target.categoryType })?
@@ -929,6 +962,7 @@ struct CategoryAccordionView: View {
         for subcategory: SubcategoryAllocation,
         categoryAmount _: Double
     ) -> Double {
+        guard subcategory.moneyBehavior != .expenseTracker else { return 0 }
         let maxCap = maxCap(for: subcategory)
         return min(max(0, subcategory.minLimit ?? 0), maxCap)
     }
@@ -946,10 +980,17 @@ struct ExpenseTarget: Identifiable {
     let subcategoryID: UUID
     let subcategoryName: String
     let currencyCode: String
+    let budgetBehavior: CategoryBudgetBehavior
+    let moneyBehavior: CardMoneyBehavior
     let editTarget: EditSubcategoryTarget
 
     var isManualOnly: Bool {
         editTarget.isManualOnly
+    }
+
+    var usesSharedCategoryBudget: Bool {
+        budgetBehavior == .sharedPool
+            && (moneyBehavior == .expenseTracker || moneyBehavior == .reservedExpense)
     }
 
     var id: UUID { subcategoryID }
@@ -959,6 +1000,11 @@ struct AddSubcategoryTarget: Identifiable {
     let id: UUID
     let type: ExpenseCategoryType
     let title: String
+    let budgetBehavior: CategoryBudgetBehavior
+
+    var usesSharedCategoryBudget: Bool {
+        budgetBehavior == .sharedPool
+    }
 }
 
 struct EditSubcategoryTarget: Identifiable {
@@ -970,10 +1016,20 @@ struct EditSubcategoryTarget: Identifiable {
     let isRequired: Bool
     let minimumRequirementIsLocked: Bool
     let fundingMode: SubcategoryFundingMode
+    let budgetBehavior: CategoryBudgetBehavior
+    let moneyBehavior: CardMoneyBehavior
     let currencyCode: String
 
     var isManualOnly: Bool {
         fundingMode == .manualOnly
+    }
+
+    var isSharedExpenseTracker: Bool {
+        budgetBehavior == .sharedPool && moneyBehavior == .expenseTracker
+    }
+
+    var isSharedReservedCard: Bool {
+        budgetBehavior == .sharedPool && moneyBehavior == .reservedExpense
     }
 
     var id: UUID { subcategoryID }

@@ -118,12 +118,16 @@ struct EditSubcategorySheetView: View {
     private var managementContent: some View {
         ScrollView {
             LazyVStack(spacing: 16) {
-                if target.isManualOnly {
-                    currencySection
-                }
+                if target.isSharedExpenseTracker {
+                    sharedTrackerOverview
+                } else {
+                    if target.isManualOnly {
+                        currencySection
+                    }
 
-                depositSection
-                transferSection
+                    depositSection
+                    transferSection
+                }
 
                 if !target.isManualOnly {
                     parametersSection
@@ -136,7 +140,7 @@ struct EditSubcategorySheetView: View {
             .padding(16)
         }
         .background(AppTheme.appBackground.ignoresSafeArea())
-        .navigationTitle("Управление средствами")
+        .navigationTitle(target.isSharedExpenseTracker ? "Настройка карточки" : "Управление средствами")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if !isEmbeddedInNavigationStack {
@@ -160,7 +164,7 @@ struct EditSubcategorySheetView: View {
             Button("Отмена", role: .cancel) {}
         } message: {
             if currentRemaining > 0 {
-                Text("Остаток \(currency(currentRemaining)) будет возвращён в свободный капитал.")
+                Text(deletionBalanceMessage)
             } else {
                 Text("Это действие нельзя отменить.")
             }
@@ -178,6 +182,22 @@ struct EditSubcategorySheetView: View {
         .onChange(of: editForeignCurrency) { oldValue, newValue in
             guard target.isManualOnly, oldValue != newValue else { return }
             onCurrencyChange(newValue)
+        }
+    }
+
+    private var sharedTrackerOverview: some View {
+        managementSection(title: "Учёт расходов", systemImage: "list.bullet.rectangle") {
+            Text("У этой карточки нет отдельного баланса.")
+                .font(.subheadline.weight(.semibold))
+
+            Text("При трате деньги списываются из общего бюджета категории и записываются на эту карточку.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Label("Пополнение и снятие не требуются", systemImage: "checkmark.circle.fill")
+                .font(.caption)
+                .foregroundStyle(AppTheme.positive)
         }
     }
 
@@ -334,12 +354,16 @@ struct EditSubcategorySheetView: View {
             Text("Категория: \(target.categoryTitle)")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            Text("Свободно: \(formattedPercent(max(0, availableForCard)))% и \(currency(availableMoneyForCard))")
-                .font(.caption)
-                .foregroundColor(availableForCard > 0 ? .secondary : AppTheme.negative)
-            Text(target.isSystem
-                ? "Приоритет системной карточки задаётся правилами приложения."
-                : "Пользовательские карточки имеют низкий приоритет.")
+            if !target.isSharedExpenseTracker {
+                Text("Свободно: \(formattedPercent(max(0, availableForCard)))% и \(currency(availableMoneyForCard))")
+                    .font(.caption)
+                    .foregroundColor(availableForCard > 0 ? .secondary : AppTheme.negative)
+            }
+            Text(target.isSharedExpenseTracker
+                ? "Изменение карточки не влияет на бюджет категории."
+                : target.isSystem
+                    ? "Приоритет системной карточки задаётся правилами приложения."
+                    : "Пользовательские карточки имеют низкий приоритет.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
@@ -357,49 +381,61 @@ struct EditSubcategorySheetView: View {
                     .textFieldStyle(.roundedBorder)
                     .focused($isNameFocused)
             }
-            TextField("Процент*", text: $editPercentInput)
-                .keyboardType(.decimalPad)
-                .textFieldStyle(.roundedBorder)
+            if !target.isSharedExpenseTracker {
+                TextField("Процент*", text: $editPercentInput)
+                    .keyboardType(.decimalPad)
+                    .textFieldStyle(.roundedBorder)
 
-            if requestedPercent > availableForCard, requestedPercent > 0 {
-                Text("Доступно не более \(formattedPercent(max(0, availableForCard)))%.")
-                    .font(.caption)
-                    .foregroundStyle(AppTheme.negative)
+                if requestedPercent > availableForCard, requestedPercent > 0 {
+                    Text("Доступно не более \(formattedPercent(max(0, availableForCard)))%.")
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.negative)
+                }
             }
 
-            Toggle(
-                "Обязательная минимальная сумма",
-                isOn: $editRequiresMinimumAmount
-            )
-            .disabled(target.minimumRequirementIsLocked)
+            if !target.isSharedExpenseTracker {
+                Toggle(
+                    target.isSharedReservedCard
+                        ? "Поддерживать обязательный резерв"
+                        : "Обязательная минимальная сумма",
+                    isOn: $editRequiresMinimumAmount
+                )
+                .disabled(target.minimumRequirementIsLocked)
 
-            if target.minimumRequirementIsLocked {
-                Text("Для карточек «Жилье», «Питание» и «Подушка» обязательный минимум нельзя отключить.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                if target.minimumRequirementIsLocked {
+                    Text(target.isSharedReservedCard
+                        ? "Для жилья резерв обязателен. Изменить можно только его целевую сумму."
+                        : "Для карточек «Жилье», «Питание» и «Подушка» обязательный минимум нельзя отключить.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                CurrencyInput(
+                    text: $editMinAmountInput,
+                    placeholder: target.isSharedReservedCard
+                        ? "Целевая сумма резерва*"
+                        : (editRequiresMinimumAmount
+                            ? "Минимальная сумма*"
+                            : "Минимальная сумма (необязательно)"),
+                    currencyCode: currencyCode,
+                    showsDoneButton: false
+                )
+
+                if editRequiresMinimumAmount,
+                   nonNegativeValue(from: editMinAmountInput) <= 0 {
+                    Text(target.isSharedReservedCard
+                        ? "Укажите целевую сумму резерва."
+                        : "Укажите минимальную сумму, чтобы сохранить карточку.")
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.negative)
+                }
+                CurrencyInput(
+                    text: $editMaxAmountInput,
+                    placeholder: "Максимальная сумма",
+                    currencyCode: currencyCode,
+                    showsDoneButton: false
+                )
             }
-
-            CurrencyInput(
-                text: $editMinAmountInput,
-                placeholder: editRequiresMinimumAmount
-                    ? "Минимальная сумма*"
-                    : "Минимальная сумма (необязательно)",
-                currencyCode: currencyCode,
-                showsDoneButton: false
-            )
-
-            if editRequiresMinimumAmount,
-               nonNegativeValue(from: editMinAmountInput) <= 0 {
-                Text("Укажите минимальную сумму, чтобы сохранить карточку.")
-                    .font(.caption)
-                    .foregroundStyle(AppTheme.negative)
-            }
-            CurrencyInput(
-                text: $editMaxAmountInput,
-                placeholder: "Максимальная сумма",
-                currencyCode: currencyCode,
-                showsDoneButton: false
-            )
             Button("Сохранить параметры", action: saveParameters)
                 .buttonStyle(.bordered)
                 .disabled(!canSave)
@@ -408,7 +444,11 @@ struct EditSubcategorySheetView: View {
 
     private var deletionSection: some View {
         managementSection(title: "Удаление", systemImage: "trash") {
-            Text("Остаток карточки будет возвращён в свободный капитал.")
+            Text(target.isSharedExpenseTracker
+                ? "Карточка и её история на текущем экране будут удалены. Бюджет категории не изменится."
+                : target.isSharedReservedCard
+                    ? "Неиспользованный резерв будет возвращён в бюджет категории."
+                    : "Остаток карточки будет возвращён в свободный капитал.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             Button("Удалить карточку", role: .destructive) {
@@ -485,6 +525,13 @@ struct EditSubcategorySheetView: View {
                 : "Пополнить баланс"
         }
         return "Пополнить из свободного капитала"
+    }
+
+    private var deletionBalanceMessage: String {
+        if target.isSharedReservedCard {
+            return "Неиспользованный резерв \(currency(currentRemaining)) будет возвращён в бюджет категории."
+        }
+        return "Остаток \(currency(currentRemaining)) будет возвращён в свободный капитал."
     }
 
     private var foreignDepositBinding: Binding<String> {
