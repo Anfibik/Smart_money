@@ -512,7 +512,7 @@ struct CategoryAccordionView: View {
                     CategoryExpandedContentView(
                         category: category,
                         currencyCode: currencyCode,
-                        canAddSubcategory: maxAllowedPercentForAdd(categoryType: category.type) > 0,
+                        canAddSubcategory: category.budgetBehavior == .sharedPool || maxAllowedPercentForAdd(categoryType: category.type) > 0,
                         onSubcategoryTap: { subcategory in
                             guard !suppressTapAfterLongPress else { return }
                             openExpenseSheet(for: category.type, subcategory: subcategory)
@@ -583,6 +583,7 @@ struct CategoryAccordionView: View {
     private var canCreateSubcategory: Bool {
         guard let target = addSubcategoryTarget else { return false }
         let normalizedName = subcategoryNameInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        if target.usesSharedCategoryBudget { return !normalizedName.isEmpty }
         let normalizedPercent = nonNegativeValue(from: subcategoryPercentInput)
         let normalizedMinAmount = nonNegativeValue(from: subcategoryMinAmountInput)
         let freePercent = maxAllowedPercentForAdd(categoryType: target.type)
@@ -599,6 +600,10 @@ struct CategoryAccordionView: View {
             return true
         }
         let normalizedName = editNameInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        if target.isSharedExpenseTracker { return !normalizedName.isEmpty }
+        if target.isSharedReservedCard {
+            return !normalizedName.isEmpty && nonNegativeValue(from: editMinAmountInput) > 0
+        }
         let normalizedPercent = nonNegativeValue(from: editPercentInput)
         let normalizedMinAmount = nonNegativeValue(from: editMinAmountInput)
         let availableForCard = maxAllowedPercentForEdit(target: target)
@@ -672,10 +677,7 @@ struct CategoryAccordionView: View {
 
     private func openAddSubcategorySheet(for category: CategoryAllocation) {
         subcategoryNameInput = ""
-        let availablePercentage = maxAllowedPercentForAdd(categoryType: category.type)
-        subcategoryPercentInput = category.budgetBehavior == .sharedPool && availablePercentage > 0
-            ? String(format: "%.2f", min(1, availablePercentage)).replacingOccurrences(of: ".00", with: "")
-            : ""
+        subcategoryPercentInput = ""
         subcategoryMinAmountInput = ""
         subcategoryMaxAmountInput = ""
         subcategoryRequiresMinimumAmount = false
@@ -690,6 +692,13 @@ struct CategoryAccordionView: View {
 
     private func createSubcategory(for target: AddSubcategoryTarget) {
         let name = subcategoryNameInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        if target.usesSharedCategoryBudget {
+            guard !name.isEmpty else { return }
+            handleAddSubcategoryResult(onAddSubcategory(
+                target.type, name, subcategoryIconName, 0, 0, 0, .low, false
+            ))
+            return
+        }
         let mainPercent = nonNegativeValue(from: subcategoryPercentInput)
         let freePercent = maxAllowedPercentForAdd(categoryType: target.type)
         let minAmount = nonNegativeValue(from: subcategoryMinAmountInput)
@@ -792,6 +801,16 @@ struct CategoryAccordionView: View {
         }
 
         let name = editNameInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        if target.isSharedExpenseTracker || target.isSharedReservedCard {
+            guard canSaveEditedSubcategory(target: target) else { return }
+            onUpdateSubcategory(
+                target.categoryType, target.subcategoryID, name, editIconName, 0,
+                target.isSharedReservedCard ? nonNegativeValue(from: editMinAmountInput) : 0,
+                0, .low, target.isSharedReservedCard
+            )
+            if closesStandaloneSheet { editSubcategoryTarget = nil }
+            return
+        }
         let mainPercent = nonNegativeValue(from: editPercentInput)
         let availableForCard = maxAllowedPercentForEdit(target: target)
         let minAmount = nonNegativeValue(from: editMinAmountInput)

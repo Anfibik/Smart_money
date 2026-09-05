@@ -33,6 +33,7 @@ final class SettingsViewModel: ObservableObject {
         guard let subIndex = settings.categories[categoryIndex].subcategories.firstIndex(where: { $0.id == subcategoryID }) else { return }
 
         let fixedMin = settings.categories[categoryIndex].subcategories[subIndex].fixedMinimumPercentage ?? 0
+        guard settings.categories[categoryIndex].budgetBehavior != .sharedPool else { return }
         let clamped = max(fixedMin, min(100, percentage))
         settings.categories[categoryIndex].subcategories[subIndex].percentage = clamped
     }
@@ -46,6 +47,13 @@ final class SettingsViewModel: ObservableObject {
         guard let categoryIndex = settings.categories.firstIndex(where: { $0.type == categoryType }) else { return }
         guard let subIndex = settings.categories[categoryIndex].subcategories.firstIndex(where: { $0.id == subcategoryID }) else { return }
 
+        let behavior = settings.categories[categoryIndex].subcategories[subIndex].moneyBehavior
+        guard behavior != .expenseTracker else { return }
+        if behavior == .reservedExpense {
+            guard let minLimit, minLimit > 0 else { return }
+            settings.categories[categoryIndex].subcategories[subIndex].minLimit = minLimit
+            return
+        }
         let minValue = minLimit.map { max(0, $0) }
         let maxValue = maxLimit.map { max(0, $0) }
 

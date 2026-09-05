@@ -48,6 +48,7 @@ struct CategoryAllocation: Identifiable, Hashable {
     let lastIncomeToBankAmount: Double
     let subcategoryAllocations: [SubcategoryAllocation]
     let deficitAmount: Double
+
 }
 
 struct BankAutoDistributionLine: Identifiable, Hashable {

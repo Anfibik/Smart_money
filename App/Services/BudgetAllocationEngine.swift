@@ -5,6 +5,37 @@ final class BudgetAllocationEngine {
     private let mediumPriorityRaw = 2
     private let highPriorityRaw = 3
 
+    /// Один расчёт для предпросмотра и запуска: капитал не становится новым доходом.
+    func applyOnboardingCapital(
+        settings: BudgetSettings,
+        policy: FreeCapitalCoveragePolicy,
+        categoryTargetBaselineByID: inout [UUID: Double],
+        categoryPoolAvailableByID: inout [UUID: Double],
+        allocatedBySubcategoryID: inout [UUID: Double],
+        bankBalance: inout Double,
+        lastIncomeToBankByCategoryID: inout [UUID: Double],
+        lastBankAutoDistributedBySubcategoryID: inout [UUID: Double]
+    ) {
+        if settings.budgetMode == .classic {
+            coverOnboardingDeficitsFromBank(
+                settings: settings, policy: policy,
+                allocatedBySubcategoryID: &allocatedBySubcategoryID,
+                bankBalance: &bankBalance,
+                distributedBySubcategoryID: &lastBankAutoDistributedBySubcategoryID
+            )
+            return
+        }
+
+        if policy.coversEmergencyFund {
+            coverOnboardingDeficitsFromBank(
+                settings: settings, policy: .emergencyFundOnly,
+                allocatedBySubcategoryID: &allocatedBySubcategoryID,
+                bankBalance: &bankBalance,
+                distributedBySubcategoryID: &lastBankAutoDistributedBySubcategoryID
+            )
+        }
+    }
+
     func applyIncomeDelta(
         _ deltaIncome: Double,
         settings: BudgetSettings,

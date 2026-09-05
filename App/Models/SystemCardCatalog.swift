@@ -39,6 +39,13 @@ struct SystemCardCatalog {
         definitions.filter { $0.availability == .recommended }
     }
 
+    func recommendedDefinitions(for budgetMode: AppBudgetMode) -> [SystemCardDefinition] {
+        definitions.filter {
+            $0.availability == .recommended
+                || (budgetMode == .categoryPool && $0.categoryType == .wants)
+        }
+    }
+
     func recommendedDefinitions(
         for categoryType: ExpenseCategoryType
     ) -> [SystemCardDefinition] {
@@ -75,6 +82,7 @@ struct SystemCardCatalog {
         definition(.food, .essentials, "Продукты, кафе, столовые, фастфуд...", 20, 0, .high, .active),
         definition(.health, .essentials, "Лекарства, витамины, БАДы, больницы, стоматология и процедуры", 3, 0, .medium, .active),
         definition(.hygiene, .essentials, "Парикмахерские, уход за телом и зубами...", 5, 500, .medium, .active),
+        definition(.household, .essentials, "Бытовая химия, хозяйственные товары и повседневные расходы на дом", 0, 0, .medium, .conditional),
         definition(.children, .essentials, "Все детские расходы, кроме питания и здоровья", 10, 0, .medium, .conditional),
         definition(.animals, .essentials, "Корм, уход, ветеринар", 3, 0, .medium, .conditional),
         definition(.transport, .essentials, "Общественный транспорт, такси", 5, 1_000, .medium, .active),
@@ -92,7 +100,7 @@ struct SystemCardCatalog {
         definition(.credit, .savings, "Создаётся при наличии ежемесячного платежа", 10, 0, .medium, .conditional),
         definition(.investments, .savings, "Инвестиционные цели и долгосрочный рост капитала", 10, 0, .medium, .recommended),
         definition(.business, .savings, "Запуск и развитие собственного дела", 20, 0, .medium, .recommended),
-        definition(.currency, .savings, "Валютные накопления с ручным пополнением и расходами", 0, 0, .medium, .recommended, .manualOnly),
+        definition(.currency, .savings, "Валютные накопления", 0, 0, .medium, .recommended, .manualOnly),
         definition(.goal, .savings, "Крупная цель: квартира, дом, автомобиль или обучение ребёнка", 20, 0, .medium, .recommended)
     ]
 

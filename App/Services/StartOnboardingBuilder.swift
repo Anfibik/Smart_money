@@ -73,21 +73,20 @@ struct StartOnboardingBuilder {
             lastBankAutoDistributedBySubcategoryID: lastBankAutoDistributedBySubcategoryID,
             bankBalance: bankBalance
         )
-        let deficitBeforeCoverage = distributionBeforeCoverage.categoryAllocations.reduce(0) {
-            $0 + $1.deficitAmount
-        }
         let shouldApplyCoverage = capitalCoveragePolicy.isEnabled
             && bankBalance > 0.0001
-            && deficitBeforeCoverage > 0.01
         let freeCapitalBeforeCoverage = bankBalance
 
         if shouldApplyCoverage {
-            allocationEngine.coverOnboardingDeficitsFromBank(
+            allocationEngine.applyOnboardingCapital(
                 settings: settings,
                 policy: capitalCoveragePolicy,
+                categoryTargetBaselineByID: &categoryTargetBaselineByID,
+                categoryPoolAvailableByID: &categoryPoolAvailableByID,
                 allocatedBySubcategoryID: &allocatedBySubcategoryID,
                 bankBalance: &bankBalance,
-                distributedBySubcategoryID: &lastBankAutoDistributedBySubcategoryID
+                lastIncomeToBankByCategoryID: &lastIncomeToBankByCategoryID,
+                lastBankAutoDistributedBySubcategoryID: &lastBankAutoDistributedBySubcategoryID
             )
             roundInitialFormationMoney(
                 settings: settings,
@@ -111,7 +110,13 @@ struct StartOnboardingBuilder {
             )
             : distributionBeforeCoverage
 
-        let mandatoryLivingMonthly = roundToWholeHryvnia(computeMandatoryLivingMonthly(from: settings))
+        // Цель Подушки сохраняет прежнюю оценку расходов семьи, но эта оценка
+        // больше не превращается в минимумы обычных карточек общего бюджета.
+        let configuredEmergencyTarget = settings.categories.flatMap(\.subcategories)
+            .first(where: { $0.systemKey == .emergencyFund })?.minLimit ?? 0
+        let mandatoryLivingMonthly = input.budgetMode == .categoryPool
+            ? configuredEmergencyTarget / 6
+            : roundToWholeHryvnia(computeMandatoryLivingMonthly(from: settings))
         let monthlyMinimumExcludingEmergency = roundToWholeHryvnia(computeMonthlyMinimumExcludingEmergency(from: settings))
         let emergencyTarget = roundToWholeHryvnia(mandatoryLivingMonthly * 6)
         let remainingFreeCapital = roundToWholeHryvnia(max(0, bankBalance))
@@ -338,7 +343,16 @@ struct StartOnboardingBuilder {
             )
         ]
 
-        cards += cardCatalog.recommendedDefinitions.map { definition in
+        if input.budgetMode == .categoryPool {
+            cards.removeAll { $0.categoryType == .wants }
+            cards.append(activeDescriptor(
+                systemKey: .household,
+                appMode: input.budgetMode,
+                context: presentationContext
+            ))
+        }
+
+        cards += cardCatalog.recommendedDefinitions(for: input.budgetMode).map { definition in
             recommendationDescriptor(
                 definition: definition,
                 maxLimit: definition.systemKey == .goal && input.goalTargetAmount > 0
@@ -454,7 +468,8 @@ struct StartOnboardingBuilder {
         isRequired: Bool = true
     ) -> Subcategory {
         Subcategory(
-            name: systemKey.defaultName,
+            name: systemKey == .housing && moneyBehavior == .reservedExpense
+                ? "Проживание" : systemKey.defaultName,
             isSystem: true,
             isRequired: isRequired,
             systemKey: systemKey,
@@ -497,16 +512,18 @@ struct StartOnboardingBuilder {
         context: SystemCardPresentationContext
     ) -> StartSystemCardDescriptor {
         let definition = cardCatalog.definition(for: systemKey)
+        let behavior = definition.categoryType.defaultCardMoneyBehavior(for: appMode, systemKey: systemKey)
 
         return StartSystemCardDescriptor(
             categoryType: definition.categoryType,
             systemKey: systemKey,
-            name: definition.name,
+            name: systemKey == .housing && appMode == .categoryPool
+                ? "Проживание" : definition.name,
             iconName: iconName ?? definition.iconName,
             note: cardCatalog.description(for: systemKey, context: context),
-            basePercentage: percentage ?? definition.defaultPercentage,
-            minLimit: minLimit ?? definition.defaultMinLimit,
-            maxLimit: maxLimit,
+            basePercentage: behavior == .expenseTracker || behavior == .reservedExpense ? 0 : (percentage ?? definition.defaultPercentage),
+            minLimit: behavior == .expenseTracker ? 0 : (minLimit ?? definition.defaultMinLimit),
+            maxLimit: behavior == .expenseTracker || behavior == .reservedExpense ? nil : maxLimit,
             priority: priority ?? definition.defaultPriority,
             fundingMode: definition.fundingMode,
             moneyBehavior: definition.categoryType.defaultCardMoneyBehavior(
@@ -526,15 +543,16 @@ struct StartOnboardingBuilder {
         appMode: AppBudgetMode,
         selectedRecommendations: Set<SystemSubcategoryKey>
     ) -> StartSystemCardDescriptor {
-        StartSystemCardDescriptor(
+        let behavior = definition.categoryType.defaultCardMoneyBehavior(for: appMode, systemKey: definition.systemKey)
+        return StartSystemCardDescriptor(
             categoryType: definition.categoryType,
             systemKey: definition.systemKey,
             name: definition.name,
             iconName: definition.iconName,
             note: definition.description,
-            basePercentage: definition.defaultPercentage,
-            minLimit: definition.defaultMinLimit,
-            maxLimit: maxLimit,
+            basePercentage: behavior == .expenseTracker ? 0 : definition.defaultPercentage,
+            minLimit: behavior == .expenseTracker ? 0 : definition.defaultMinLimit,
+            maxLimit: behavior == .expenseTracker ? nil : maxLimit,
             priority: definition.defaultPriority,
             fundingMode: definition.fundingMode,
             moneyBehavior: definition.categoryType.defaultCardMoneyBehavior(

@@ -3,6 +3,11 @@ import XCTest
 
 @MainActor
 final class StartOnboardingCapitalTests: XCTestCase {
+    func testOnboardingRoutesKeepClassicAndUseThreeStepsForPool() {
+        XCTAssertEqual(Smart_money.StartOnboardingStep.steps(for: .classic), [.finances, .family, .strategy, .cards, .summary])
+        XCTAssertEqual(Smart_money.StartOnboardingStep.steps(for: .categoryPool), [.finances, .strategy, .cards])
+    }
+
     func testInitialDistributionUsesCapitalWithoutCreatingIncomeHistory() throws {
         let input = makeInput(monthlyIncome: 120_000, capital: 400_000)
         let preview = Smart_money.StartOnboardingBuilder().buildPreview(input: input)
@@ -103,9 +108,10 @@ final class StartOnboardingCapitalTests: XCTestCase {
             .expenseTracker
         )
         XCTAssertEqual(
-            wants.subcategories.first(where: { $0.systemKey == .shopping })?.moneyBehavior,
+            settings.recommendationTemplates.first(where: { $0.systemKey == .shopping })?.moneyBehavior,
             .expenseTracker
         )
+        XCTAssertTrue(wants.subcategories.isEmpty)
         XCTAssertTrue(
             savings.subcategories.allSatisfy { $0.moneyBehavior == .financeAccount }
         )
@@ -385,6 +391,169 @@ final class StartOnboardingCapitalTests: XCTestCase {
         )
     }
 
+    func testPoolCardsAndRecommendationsHaveNoAllocationParameters() throws {
+        let builder = Smart_money.StartOnboardingBuilder()
+        let input = makeBehaviorInput(budgetMode: .categoryPool)
+        let preview = builder.buildPreview(input: input)
+        let settings = try JSONDecoder().decode(
+            Smart_money.BudgetSettings.self,
+            from: JSONEncoder().encode(preview.configuration.settings)
+        )
+        for card in settings.categories.flatMap(\.subcategories) where card.moneyBehavior == .expenseTracker {
+            XCTAssertEqual(card.percentage, 0)
+            XCTAssertNil(card.fixedMinimumPercentage)
+            XCTAssertNil(card.minLimit)
+            XCTAssertNil(card.maxLimit)
+            XCTAssertFalse(card.requiresMinimumAmount)
+        }
+        for card in builder.onboardingCardDescriptors(for: input) where card.moneyBehavior == .expenseTracker {
+            XCTAssertEqual(card.basePercentage, 0)
+            XCTAssertEqual(card.minLimit, 0)
+            XCTAssertNil(card.maxLimit)
+        }
+        for card in settings.recommendationTemplates where card.moneyBehavior == .expenseTracker {
+            XCTAssertEqual(card.percentage, 0)
+            XCTAssertNil(card.minLimit)
+            XCTAssertNil(card.maxLimit)
+        }
+        let classic = builder.buildPreview(input: makeBehaviorInput(budgetMode: .classic))
+        XCTAssertEqual(preview.configuration.emergencyTarget, classic.configuration.emergencyTarget)
+    }
+
+    func testPoolTrackersCanBeAddedAndEditedWithoutPercentage() throws {
+        let viewModel = makePoolViewModel()
+        let before = try category(.wants, in: viewModel)
+        for index in 0..<105 {
+            let id = try viewModel.addCustomSubcategory(
+                categoryType: .wants, name: "Расход \(index)", iconName: "cart.fill",
+                percentage: index == 0 ? 900 : 0, minLimit: 1_000, maxLimit: 2_000,
+                priority: .low, requiresMinimumAmount: true
+            ).get()
+            viewModel.updateSubcategory(
+                categoryType: .wants, subcategoryID: id, name: "Новая \(index)",
+                iconName: "gift.fill", percentage: 0, minLimit: 3_000, maxLimit: 4_000,
+                priority: .low, requiresMinimumAmount: true
+            )
+            let card = try XCTUnwrap(viewModel.settings.categories.flatMap(\.subcategories).first { $0.id == id })
+            XCTAssertEqual(card.name, "Новая \(index)")
+            XCTAssertEqual(card.percentage, 0)
+            XCTAssertNil(card.minLimit)
+            XCTAssertNil(card.maxLimit)
+        }
+        XCTAssertEqual(try category(.wants, in: viewModel).availableAmount, before.availableAmount)
+    }
+
+    func testAllPoolCapitalOptionsMatchPreviewOnLaunchAndConserveMoney() throws {
+        let policies: [Smart_money.FreeCapitalCoveragePolicy] = [
+            .none, .emergencyFundOnly
+        ]
+        for capital in [-20_000.0, 0, 50_000, 100_001, 100_002, 100_003, 200_000, 400_000, 400_001, 1_000_001] {
+            for policy in policies {
+                let preview = Smart_money.StartOnboardingBuilder().buildPreview(
+                    input: makePoolInput(capital: capital), capitalCoveragePolicy: policy
+                )
+                let viewModel = makeViewModel()
+                viewModel.applyStartOnboardingConfiguration(preview.configuration)
+                XCTAssertEqual(viewModel.bankAvailableAmount, preview.configuration.remainingFreeCapital, accuracy: 0.01)
+                for expected in preview.distribution.categoryAllocations {
+                    let actual = try category(expected.type, in: viewModel)
+                    XCTAssertEqual(actual.allocatedAmount, expected.allocatedAmount, accuracy: 0.01)
+                    XCTAssertEqual(actual.availableAmount, expected.availableAmount, accuracy: 0.01)
+                    XCTAssertEqual(actual.reservedAmount, expected.reservedAmount, accuracy: 0.01)
+                    XCTAssertEqual(actual.spentAmount, 0, accuracy: 0.01)
+                }
+                let total = viewModel.distribution.categoryAllocations.reduce(0) { $0 + $1.allocatedAmount }
+                    + viewModel.bankAvailableAmount
+                XCTAssertEqual(total, max(0, capital), accuracy: 0.01)
+                XCTAssertEqual(viewModel.income, min(100_000, max(0, capital)), accuracy: 0.01)
+                XCTAssertTrue(viewModel.historyEvents.isEmpty)
+            }
+        }
+    }
+
+    func testCushionTopUpLeavesRemainingCapitalFreeAfterRestart() throws {
+        let input = makePoolInput(
+            capital: 500_000, monthlyIncome: 140_000,
+            housingCost: 48_700, strategy: .capitalGrowth
+        )
+        let builder = Smart_money.StartOnboardingBuilder()
+        let before = builder.buildPreview(input: input)
+        XCTAssertEqual(before.configuration.remainingFreeCapital, 360_000)
+        let cushionBefore = try XCTUnwrap(before.distribution.categoryAllocations
+            .flatMap(\.subcategoryAllocations).first { $0.systemKey == .emergencyFund })
+        XCTAssertEqual(cushionBefore.deficitAmount, 312_800)
+        let preview = builder.buildPreview(
+            input: input,
+            capitalCoveragePolicy: .emergencyFundOnly
+        )
+        let finances = try XCTUnwrap(preview.distribution.categoryAllocations.first { $0.type == .savings })
+        XCTAssertEqual(preview.configuration.remainingFreeCapital, 47_200)
+        XCTAssertEqual(preview.configuration.capitalAppliedToMinimums, 312_800)
+        XCTAssertEqual(finances.allocatedAmount, 361_800)
+        XCTAssertEqual(categoryAmount(.essentials, in: preview.distribution), 70_000)
+        XCTAssertEqual(categoryAmount(.wants, in: preview.distribution), 21_000)
+        XCTAssertEqual(finances.subcategoryAllocations.first { $0.systemKey == .emergencyFund }?.remainingAmount, 361_800)
+
+        let suiteName = "FinanceCategoryRemainder-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let service = Smart_money.PersistenceService(defaults: defaults, storageKey: "budget")
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(suiteName)
+        func newViewModel() -> Smart_money.BudgetViewModel {
+            Smart_money.BudgetViewModel(
+                income: 0, settings: Smart_money.BudgetSettings(), persistenceService: service,
+                allocationEngine: Smart_money.BudgetAllocationEngine(),
+                historyStorage: Smart_money.BudgetHistoryStorage(directoryURL: directory, fileName: "history.json")
+            )
+        }
+        let viewModel = newViewModel()
+        viewModel.applyStartOnboardingConfiguration(preview.configuration)
+        let launchedFinances = try category(.savings, in: viewModel)
+        XCTAssertEqual(launchedFinances.monthlyIncomeAmount, 361_800)
+        XCTAssertEqual(launchedFinances.lastIncomeToBankAmount, 0)
+        viewModel.flushPendingPersistence()
+        let restored = newViewModel()
+        XCTAssertEqual(try category(.savings, in: restored), launchedFinances)
+        XCTAssertEqual(restored.bankAvailableAmount, 47_200)
+        XCTAssertTrue(restored.historyEvents.isEmpty)
+
+        restored.addIncome(1_000)
+        XCTAssertEqual(try category(.savings, in: restored).subcategoryAllocations
+            .first { $0.systemKey == .emergencyFund }?.remainingAmount, 361_800)
+        XCTAssertEqual(restored.bankAvailableAmount, 47_550)
+    }
+
+    func testPreviouslyRetainedFinanceBalanceReturnsToFreeCapitalOnlyOnce() throws {
+        let suite = "RollbackFinancePool-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let service = Smart_money.PersistenceService(defaults: defaults, storageKey: "budget")
+        let settings = Smart_money.StartOnboardingBuilder().buildPreview(input: makePoolInput()).configuration.settings
+        let financeID = try XCTUnwrap(settings.categories.first { $0.type == .savings }?.id)
+        service.saveBudgetState(Smart_money.BudgetPersistedState(
+            income: 0, lastIncomeAmount: 0, settings: settings,
+            categoryPoolAvailableByID: [financeID.uuidString: 16_520],
+            allocatedBySubcategoryID: [:], categoryTargetBaselineByID: [:],
+            lastIncomeToBankByCategoryID: [:], lastBankAutoDistributedBySubcategoryID: [:],
+            monthlyIncomeBySubcategoryID: [:], monthlyTrackingMonthKey: "", bankBalance: 100
+        ))
+        func restore() -> Smart_money.BudgetViewModel {
+            Smart_money.BudgetViewModel(
+                income: 0, settings: settings, persistenceService: service,
+                allocationEngine: Smart_money.BudgetAllocationEngine(),
+                historyStorage: Smart_money.BudgetHistoryStorage(
+                    directoryURL: FileManager.default.temporaryDirectory.appendingPathComponent(suite),
+                    fileName: "history.json"
+                )
+            )
+        }
+        let first = restore()
+        XCTAssertEqual(first.bankAvailableAmount, 16_620)
+        XCTAssertEqual(try category(.savings, in: first).remainingAmount, 0)
+        first.flushPendingPersistence()
+        XCTAssertEqual(restore().bankAvailableAmount, 16_620)
+    }
+
     private func makeInput(
         monthlyIncome: Double,
         capital: Double
@@ -443,13 +612,68 @@ final class StartOnboardingCapitalTests: XCTestCase {
         )
     }
 
-    private func makePoolInput(capital: Double = 100_000) -> Smart_money.StartOnboardingInput {
+    func testWantsStartEmptyAndOnlySelectedRecommendationsBecomeCards() throws {
+        let builder = Smart_money.StartOnboardingBuilder()
+        let empty = builder.buildPreview(input: makePoolInput())
+        let wants = try XCTUnwrap(empty.configuration.settings.categories.first { $0.type == .wants })
+        XCTAssertTrue(wants.subcategories.isEmpty)
+        XCTAssertEqual(categoryAmount(.wants, in: empty.distribution), 20_000)
+        for key: Smart_money.SystemSubcategoryKey in [.shopping, .entertainment] {
+            XCTAssertTrue(empty.configuration.settings.recommendationTemplates.contains { $0.systemKey == key })
+        }
+
+        let selected = builder.buildPreview(input: makePoolInput(selectedRecommendations: [.shopping, .entertainment]))
+        let selectedWants = try XCTUnwrap(selected.configuration.settings.categories.first { $0.type == .wants })
+        XCTAssertEqual(Set(selectedWants.subcategories.compactMap(\.systemKey)), [.shopping, .entertainment])
+        XCTAssertTrue(selectedWants.subcategories.allSatisfy { !$0.isRequired && $0.moneyBehavior == .expenseTracker })
+        XCTAssertEqual(categoryAmount(.wants, in: selected.distribution), 20_000)
+
+        let viewModel = makeViewModel()
+        viewModel.applyStartOnboardingConfiguration(empty.configuration)
+        XCTAssertTrue(viewModel.addRecommendedSubcategory(systemKey: .shopping))
+        XCTAssertTrue(viewModel.addRecommendedSubcategory(systemKey: .entertainment))
+        XCTAssertFalse(viewModel.addRecommendedSubcategory(systemKey: .shopping))
+        XCTAssertEqual(try category(.wants, in: viewModel).availableAmount, 20_000)
+
+        let classic = builder.buildPreview(input: makeBehaviorInput(budgetMode: .classic))
+        let classicWants = try XCTUnwrap(classic.configuration.settings.categories.first { $0.type == .wants })
+        XCTAssertTrue(classicWants.subcategories.contains { $0.systemKey == .shopping && $0.isRequired })
+        XCTAssertTrue(classicWants.subcategories.contains { $0.systemKey == .entertainment && $0.isRequired })
+    }
+
+    func testPoolOnboardingCreatesLivingReserveAndHouseholdTracker() throws {
+        let preview = Smart_money.StartOnboardingBuilder().buildPreview(input: makePoolInput())
+        let essentials = try XCTUnwrap(preview.configuration.settings.categories.first { $0.type == .essentials })
+        let housing = try XCTUnwrap(essentials.subcategories.first { $0.systemKey == .housing })
+        XCTAssertEqual(housing.name, "Проживание")
+        XCTAssertEqual(housing.moneyBehavior, .reservedExpense)
+        let household = try XCTUnwrap(essentials.subcategories.first { $0.systemKey == .household })
+        XCTAssertEqual(household.name, "Бытовые расходы")
+        XCTAssertEqual(household.moneyBehavior, .expenseTracker)
+        XCTAssertNil(household.minLimit)
+        XCTAssertEqual(household.percentage, 0)
+        let viewModel = makeViewModel()
+        viewModel.applyStartOnboardingConfiguration(preview.configuration)
+        XCTAssertTrue(viewModel.addExpenseWithAutomaticForcedCoverage(
+            categoryType: .essentials, subcategoryID: household.id, amount: 500
+        ))
+        XCTAssertEqual(try category(.essentials, in: viewModel).availableAmount, 34_500)
+        XCTAssertEqual(try category(.essentials, in: viewModel).reservedAmount, 20_000)
+    }
+
+    private func makePoolInput(
+        capital: Double = 100_000,
+        monthlyIncome: Double = 100_000,
+        housingCost: Double = 20_000,
+        strategy: Smart_money.StartStrategyType = .balance,
+        selectedRecommendations: [Smart_money.SystemSubcategoryKey] = []
+    ) -> Smart_money.StartOnboardingInput {
         Smart_money.StartOnboardingInput(
             budgetMode: .categoryPool,
-            monthlyIncome: 100_000,
+            monthlyIncome: monthlyIncome,
             capital: capital,
             housingType: .rented,
-            housingCost: 20_000,
+            housingCost: housingCost,
             hasCar: false,
             dependentsCount: 0,
             elderlyDependentsCount: 0,
@@ -457,8 +681,9 @@ final class StartOnboardingCapitalTests: XCTestCase {
             petsCount: 0,
             hasCredit: false,
             creditMonthlyPayment: 0,
-            strategy: .balance,
-            customCards: []
+            strategy: strategy,
+            customCards: [],
+            selectedRecommendationKeys: selectedRecommendations
         )
     }
 

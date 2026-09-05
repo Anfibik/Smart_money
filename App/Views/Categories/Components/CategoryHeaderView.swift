@@ -130,6 +130,7 @@ struct CategoryHeaderView: View {
         AppCurrencyFormatter.string(value, currencyCode: currencyCode)
     }
 
+
     private var categoryUsesSharedPool: Bool {
         category.budgetBehavior == .sharedPool
     }

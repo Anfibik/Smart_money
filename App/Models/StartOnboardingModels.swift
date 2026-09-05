@@ -1,5 +1,20 @@
 import Foundation
 
+enum StartOnboardingStep: Int, Hashable {
+    case finances = 1
+    case family
+    case strategy
+    case cards
+    case summary
+
+    static func steps(for mode: AppBudgetMode) -> [StartOnboardingStep] {
+        switch mode {
+        case .classic: return [.finances, .family, .strategy, .cards, .summary]
+        case .categoryPool: return [.finances, .strategy, .cards]
+        }
+    }
+}
+
 enum SetupHousingType: String, Codable, CaseIterable, Hashable, Identifiable {
     case rented
     case owned

@@ -354,7 +354,7 @@ struct EditSubcategorySheetView: View {
             Text("Категория: \(target.categoryTitle)")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            if !target.isSharedExpenseTracker {
+            if !target.isSharedExpenseTracker && !target.isSharedReservedCard {
                 Text("Свободно: \(formattedPercent(max(0, availableForCard)))% и \(currency(availableMoneyForCard))")
                     .font(.caption)
                     .foregroundColor(availableForCard > 0 ? .secondary : AppTheme.negative)
@@ -381,7 +381,7 @@ struct EditSubcategorySheetView: View {
                     .textFieldStyle(.roundedBorder)
                     .focused($isNameFocused)
             }
-            if !target.isSharedExpenseTracker {
+            if !target.isSharedExpenseTracker && !target.isSharedReservedCard {
                 TextField("Процент*", text: $editPercentInput)
                     .keyboardType(.decimalPad)
                     .textFieldStyle(.roundedBorder)
@@ -429,12 +429,14 @@ struct EditSubcategorySheetView: View {
                         .font(.caption)
                         .foregroundStyle(AppTheme.negative)
                 }
-                CurrencyInput(
-                    text: $editMaxAmountInput,
-                    placeholder: "Максимальная сумма",
-                    currencyCode: currencyCode,
-                    showsDoneButton: false
-                )
+                if !target.isSharedReservedCard {
+                    CurrencyInput(
+                        text: $editMaxAmountInput,
+                        placeholder: "Максимальная сумма",
+                        currencyCode: currencyCode,
+                        showsDoneButton: false
+                    )
+                }
             }
             Button("Сохранить параметры", action: saveParameters)
                 .buttonStyle(.bordered)

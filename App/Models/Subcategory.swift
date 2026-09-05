@@ -63,6 +63,7 @@ enum SystemSubcategoryKey: String, Codable, CaseIterable, Hashable {
     case food
     case health
     case hygiene
+    case household
     case children
     case animals
     case transport
@@ -104,6 +105,8 @@ enum SystemSubcategoryKey: String, Codable, CaseIterable, Hashable {
             return "Здоровье"
         case .hygiene:
             return "Гигиена"
+        case .household:
+            return "Бытовые расходы"
         case .children:
             return "Дети"
         case .animals:
@@ -155,6 +158,8 @@ enum SystemSubcategoryKey: String, Codable, CaseIterable, Hashable {
             return "cross.case.fill"
         case .hygiene:
             return "drop.fill"
+        case .household:
+            return "basket.fill"
         case .children:
             return "figure.2.and.child.holdinghands"
         case .animals:
@@ -202,6 +207,10 @@ enum SystemSubcategoryKey: String, Codable, CaseIterable, Hashable {
         switch name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
         case "жилье":
             return .housing
+        case "проживание":
+            return .housing
+        case "бытовые расходы":
+            return .household
         case "питание":
             return .food
         case "здоровье":
@@ -342,6 +351,20 @@ struct Subcategory: Identifiable, Codable, Hashable {
             ? (balanceCurrencyCode ?? ForeignCurrencyType.usd.rawValue)
             : balanceCurrencyCode
         self.spentAmount = spentAmount
+        normalizeBudgetParameters()
+    }
+
+    /// У карточек учёта нет собственного бюджета. У жилья остаётся только
+    /// целевая сумма обязательного резерва, совместимая с существующим расчётом.
+    mutating func normalizeBudgetParameters() {
+        guard moneyBehavior == .expenseTracker || moneyBehavior == .reservedExpense else { return }
+        percentage = 0
+        fixedMinimumPercentage = nil
+        maxLimit = nil
+        if moneyBehavior == .expenseTracker {
+            minLimit = nil
+            requiresMinimumAmount = false
+        }
     }
 
     var participatesInAutomaticAllocation: Bool {
@@ -418,6 +441,7 @@ struct Subcategory: Identifiable, Codable, Hashable {
             fundingMode = .manualOnly
             balanceCurrencyCode = balanceCurrencyCode ?? ForeignCurrencyType.usd.rawValue
         }
+        normalizeBudgetParameters()
     }
 
     func encode(to encoder: Encoder) throws {

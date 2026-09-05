@@ -44,6 +44,9 @@ struct CategoryBudgetIndicatorMetrics: Equatable {
 struct CategoryBudgetIndicatorView: View {
     let category: CategoryAllocation
     let currencyCode: String
+    var showsSpentAmount: Bool = true
+    var showsLegend: Bool = true
+    var reserveLabel: String? = nil
 
     private var metrics: CategoryBudgetIndicatorMetrics {
         CategoryBudgetIndicatorMetrics(category: category)
@@ -53,7 +56,8 @@ struct CategoryBudgetIndicatorView: View {
         VStack(spacing: 6) {
             budgetBar
 
-            ViewThatFits(in: .horizontal) {
+            if showsLegend {
+              ViewThatFits(in: .horizontal) {
                 HStack(spacing: 10) {
                     legendItem(
                         title: "Доступно",
@@ -71,11 +75,13 @@ struct CategoryBudgetIndicatorView: View {
 
                     Spacer(minLength: 0)
 
-                    legendItem(
-                        title: "Потрачено",
-                        amount: metrics.spentAmount,
-                        color: metrics.spentAmount > 0.005 ? AppTheme.negative : AppTheme.secondaryText
-                    )
+                    if showsSpentAmount {
+                        legendItem(
+                            title: "Потрачено",
+                            amount: metrics.spentAmount,
+                            color: metrics.spentAmount > 0.005 ? AppTheme.negative : AppTheme.secondaryText
+                        )
+                    }
                 }
 
                 VStack(spacing: 4) {
@@ -96,15 +102,18 @@ struct CategoryBudgetIndicatorView: View {
                         }
                     }
 
-                    HStack {
-                        legendItem(
-                            title: "Потрачено",
-                            amount: metrics.spentAmount,
-                            color: metrics.spentAmount > 0.005 ? AppTheme.negative : AppTheme.secondaryText
-                        )
-                        Spacer(minLength: 0)
+                    if showsSpentAmount {
+                        HStack {
+                            legendItem(
+                                title: "Потрачено",
+                                amount: metrics.spentAmount,
+                                color: metrics.spentAmount > 0.005 ? AppTheme.negative : AppTheme.secondaryText
+                            )
+                            Spacer(minLength: 0)
+                        }
                     }
                 }
+              }
             }
         }
         .accessibilityElement(children: .ignore)
@@ -128,6 +137,16 @@ struct CategoryBudgetIndicatorView: View {
                     Rectangle()
                         .fill(AppTheme.warning)
                         .frame(width: width * metrics.reservedFraction)
+                        .overlay {
+                            if let reserveLabel, metrics.reservedFraction > 0 {
+                                Text(reserveLabel)
+                                    .font(.system(size: 9, weight: .semibold))
+                                    .foregroundStyle(.black)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.5)
+                                    .padding(.horizontal, 2)
+                            }
+                        }
                 }
                 .frame(width: width * metrics.remainingFraction, alignment: .leading)
                 .clipShape(Capsule())
@@ -139,7 +158,7 @@ struct CategoryBudgetIndicatorView: View {
                     .stroke(AppTheme.mutedIcon.opacity(0.32), lineWidth: 1)
             }
         }
-        .frame(height: 10)
+        .frame(height: reserveLabel == nil ? 10 : 18)
     }
 
     private func legendItem(title: String, amount: Double, color: Color) -> some View {
@@ -162,7 +181,9 @@ struct CategoryBudgetIndicatorView: View {
         if metrics.reservedAmount > 0.005 {
             parts.append("в резерве \(currency(metrics.reservedAmount))")
         }
-        parts.append("потрачено \(currency(metrics.spentAmount))")
+        if showsSpentAmount {
+            parts.append("потрачено \(currency(metrics.spentAmount))")
+        }
         return parts.joined(separator: ", ")
     }
 

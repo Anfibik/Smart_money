@@ -68,7 +68,7 @@ struct AddSubcategorySheetView: View {
                         coverageInfo(requirement: coverageRequirement)
                     }
 
-                    if freePercent <= 0 {
+                    if !target.usesSharedCategoryBudget && freePercent <= 0 {
                         Text("Лимит 100% исчерпан. Добавление новой карточки недоступно.")
                             .font(.caption)
                             .foregroundStyle(AppTheme.negative)

@@ -3,13 +3,13 @@ import SwiftUI
 struct StartOnboardingFlowView: View {
     let onComplete: (StartOnboardingConfiguration) -> Void
 
-    @State private var budgetMode: AppBudgetMode
+    let budgetMode: AppBudgetMode
 
     init(
         budgetMode: AppBudgetMode = DeveloperBudgetConfiguration.onboardingMode,
         onComplete: @escaping (StartOnboardingConfiguration) -> Void
     ) {
-        _budgetMode = State(initialValue: budgetMode)
+        self.budgetMode = budgetMode
         self.onComplete = onComplete
     }
 
@@ -39,6 +39,12 @@ struct StartOnboardingFlowView: View {
     private let builder = StartOnboardingBuilder()
     private let capitalCoveragePlanner = StartCapitalCoveragePlanner()
 
+    private var steps: [StartOnboardingStep] { StartOnboardingStep.steps(for: budgetMode) }
+    private var stepCount: Int { steps.count }
+    private var contentStep: Int {
+        steps[currentStep - 1].rawValue
+    }
+
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
@@ -46,7 +52,7 @@ struct StartOnboardingFlowView: View {
                     VStack(alignment: .leading, spacing: 16) {
                         stepHeader
 
-                        switch currentStep {
+                        switch contentStep {
                         case 1:
                             financesStep
                         case 2:
@@ -61,6 +67,7 @@ struct StartOnboardingFlowView: View {
                     }
                     .padding()
                 }
+                .id(contentStep)
 
                 footer
                     .padding()
@@ -116,11 +123,11 @@ struct StartOnboardingFlowView: View {
     private var stepHeader: some View {
         VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 6) {
-                Text("Шаг \(currentStep) из 5")
+                Text("Шаг \(currentStep) из \(stepCount)")
                     .font(.caption.weight(.medium))
                     .foregroundStyle(AppTheme.secondaryText)
 
-                ProgressView(value: Double(currentStep), total: 5)
+                ProgressView(value: Double(currentStep), total: Double(stepCount))
                     .progressViewStyle(.linear)
                     .tint(AppTheme.accent)
                     .scaleEffect(x: 1, y: 1.5, anchor: .center)
@@ -128,17 +135,22 @@ struct StartOnboardingFlowView: View {
 
             Text(stepTitle)
                 .font(.title2.weight(.semibold))
+                .frame(maxWidth: .infinity, alignment: isPoolStrategyStep ? .center : .leading)
 
-            Text(stepDescription)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
+            if !isPoolStrategyStep && !(budgetMode == .categoryPool && contentStep == StartOnboardingStep.finances.rawValue) {
+                Text(stepDescription)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
         }
+    }
+
+    private var isPoolStrategyStep: Bool {
+        budgetMode == .categoryPool && contentStep == StartOnboardingStep.strategy.rawValue
     }
 
     private var financesStep: some View {
         VStack(alignment: .leading, spacing: 14) {
-            budgetModePicker
-
             fieldCard {
                 inputField(
                     title: "Средний доход за месяц*",
@@ -173,7 +185,13 @@ struct StartOnboardingFlowView: View {
                     prompt: "Ежемесячная сумма"
                 )
 
-                Divider()
+                if budgetMode == .categoryPool {
+                    onboardingFieldsDivider
+                    familyFields
+                    onboardingFieldsDivider
+                } else {
+                    Divider()
+                }
 
                 VStack(alignment: .leading, spacing: 8) {
                     Toggle("Наличие валюты", isOn: $hasForeignCurrency)
@@ -215,52 +233,51 @@ struct StartOnboardingFlowView: View {
         }
     }
 
-    private var budgetModePicker: some View {
-        fieldCard {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Режим бюджета")
-                    .font(.subheadline.weight(.medium))
-
-                Picker("Режим бюджета", selection: $budgetMode) {
-                    ForEach(AppBudgetMode.allCases) { mode in
-                        Text(mode.title).tag(mode)
-                    }
-                }
-                .pickerStyle(.segmented)
-
-                Text(budgetMode.onboardingDescription)
-                    .font(.caption)
-                    .foregroundStyle(AppTheme.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .animation(.easeInOut(duration: 0.2), value: budgetMode)
-            }
-        }
+    private var onboardingFieldsDivider: some View {
+        Rectangle()
+            .fill(AppTheme.secondaryText.opacity(0.2))
+            .frame(height: 1)
+            .padding(.vertical, 4)
+            .accessibilityHidden(true)
     }
 
-    private var familyStep: some View {
+    private var familyFields: some View {
         VStack(alignment: .leading, spacing: 14) {
-            fieldCard {
+            if budgetMode == .classic {
                 Stepper("Взрослые: \(dependentsCount)", value: $dependentsCount, in: 0...12)
 
                 Stepper("Пожилые родственники: \(elderlyDependentsCount)", value: $elderlyDependentsCount, in: 0...12)
-
-                Stepper("Дети до 12 лет: \(childrenCount)", value: $childrenCount, in: 0...12)
-
-                Stepper("Домашние животные: \(petsCount)", value: $petsCount, in: 0...12)
-
-                Toggle("Есть авто", isOn: $hasCar)
-
-                Toggle("Есть кредит", isOn: $hasCredit)
-
-                if hasCredit {
-                    inputField(
-                        title: "Ежемесячный платеж по кредиту*",
-                        text: $creditPaymentInput,
-                        prompt: "Например, 15 000"
-                    )
-                }
             }
 
+            if budgetMode == .categoryPool {
+                Toggle("Дети", isOn: Binding(
+                    get: { childrenCount > 0 },
+                    set: { childrenCount = $0 ? 1 : 0 }
+                ))
+            } else {
+                Stepper("Дети до 12 лет: \(childrenCount)", value: $childrenCount, in: 0...12)
+            }
+
+            if budgetMode == .categoryPool {
+                Toggle("Домашние животные", isOn: Binding(
+                    get: { petsCount > 0 },
+                    set: { petsCount = $0 ? 1 : 0 }
+                ))
+            } else {
+                Stepper("Домашние животные: \(petsCount)", value: $petsCount, in: 0...12)
+            }
+
+            Toggle(budgetMode == .categoryPool ? "Авто" : "Есть авто", isOn: $hasCar)
+
+            Toggle(budgetMode == .categoryPool ? "Кредит" : "Есть кредит", isOn: $hasCredit)
+
+            if hasCredit {
+                inputField(
+                    title: "Ежемесячный платеж по кредиту*",
+                    text: $creditPaymentInput,
+                    prompt: "Например, 15 000"
+                )
+            }
             if !isStepTwoValid {
                 validationText(stepTwoValidationMessage)
             }
@@ -272,15 +289,12 @@ struct StartOnboardingFlowView: View {
         }
     }
 
+    private var familyStep: some View {
+        fieldCard { familyFields }
+    }
+
     private var customCardsStep: some View {
         VStack(alignment: .leading, spacing: 16) {
-            if budgetMode == .categoryPool {
-                infoCard(
-                    title: "Как работают карточки",
-                    text: "Обычные карточки не получают деньги заранее — они показывают, на что потрачен общий бюджет категории. Жильё создаёт отдельный резерв. Карточки раздела «Финансы» работают как прежде."
-                )
-            }
-
             if let preview {
                 let descriptors = builder.onboardingCardDescriptors(for: resolvedInput)
                 ForEach(preview.configuration.categoryBudgets) { budget in
@@ -328,6 +342,11 @@ struct StartOnboardingFlowView: View {
                 }
                 .buttonStyle(.plain)
             }
+            if budgetMode == .categoryPool, let preview, let capitalCoveragePlan {
+                sharedCategoryBudgetsResultCard(preview: preview)
+                freeCapitalResultCard(plan: capitalCoveragePlan, configuration: preview.configuration)
+                emergencyFundCard(preview: preview)
+            }
         }
     }
 
@@ -354,12 +373,10 @@ struct StartOnboardingFlowView: View {
     private func sharedCategoryBudgetsResultCard(
         preview: StartOnboardingPreview
     ) -> some View {
-        let sharedAllocations = preview.distribution.categoryAllocations.filter {
-            $0.budgetBehavior == .sharedPool
-        }
+        let sharedAllocations = preview.distribution.categoryAllocations
 
         return summarySectionCard(
-            title: "Бюджеты категорий",
+            title: "Распределение бюджета",
             systemImage: "rectangle.3.group.fill"
         ) {
             ForEach(sharedAllocations) { allocation in
@@ -367,6 +384,9 @@ struct StartOnboardingFlowView: View {
                     HStack(alignment: .firstTextBaseline) {
                         Text(allocation.type.title)
                             .font(.subheadline.weight(.semibold))
+                        Text(percentText(allocation.percentage))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                         Spacer(minLength: 12)
                         Text(currency(allocation.remainingAmount))
                             .font(.subheadline.monospacedDigit().weight(.semibold))
@@ -374,8 +394,16 @@ struct StartOnboardingFlowView: View {
 
                     CategoryBudgetIndicatorView(
                         category: allocation,
-                        currencyCode: "UAH"
+                        currencyCode: "UAH",
+                        showsSpentAmount: false,
+                        showsLegend: false,
+                        reserveLabel: "Жилье"
                     )
+
+                    Text(onboardingCategoryDescription(allocation.type))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
 
                 if allocation.id != sharedAllocations.last?.id {
@@ -383,10 +411,17 @@ struct StartOnboardingFlowView: View {
                 }
             }
 
-            Text("После запуска доступная часть будет уменьшаться при тратах, а резерв жилья — по мере его оплаты.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func onboardingCategoryDescription(_ type: ExpenseCategoryType) -> String {
+        switch type {
+        case .essentials:
+            return "Затраты на базовые потребности, здоровье и обеспечение семьи."
+        case .wants:
+            return "Затраты на комфорт, эмоции и развитие."
+        case .savings:
+            return "Операции по накоплению, инвестициям, проектам и целям."
         }
     }
 
@@ -447,10 +482,9 @@ struct StartOnboardingFlowView: View {
         let coversEmergencyFund = capitalCoveragePolicy.coversEmergencyFund
         let hasSelectedCoverage = coversCardDeficits || coversEmergencyFund
         let cardDeficitsBinding = Binding(
-            get: { capitalCoveragePolicy.coversCardDeficits },
+            get: { coversCardDeficits },
             set: {
-                capitalCoveragePolicy = capitalCoveragePolicy
-                    .settingCardDeficitsCoverage($0)
+                capitalCoveragePolicy = capitalCoveragePolicy.settingCardDeficitsCoverage($0)
             }
         )
         let emergencyFundBinding = Binding(
@@ -588,6 +622,20 @@ struct StartOnboardingFlowView: View {
                 .fixedSize(horizontal: false, vertical: true)
             }
 
+            if budgetMode == .categoryPool {
+                Text("Остаток денег после распределения по категориям, в свободном распоряжении. Рекомендуем пополнить финансовую подушку безопасности.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Toggle("Пополнить", isOn: Binding(
+                    get: { capitalCoveragePolicy.coversEmergencyFund },
+                    set: { capitalCoveragePolicy = $0 ? .emergencyFundOnly : .none }
+                ))
+                .tint(AppTheme.accent)
+                .disabled(!plan.hasEmergencyFundDeficit || plan.availableFreeCapital <= 0.01)
+                .accessibilityLabel("Пополнить финансовую подушку")
+            }
         }
     }
 
@@ -700,46 +748,50 @@ struct StartOnboardingFlowView: View {
                 Text(budget.type.title)
                     .font(.headline)
                 Spacer()
-                Text("\(budget.percentage, specifier: "%.0f")%")
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(.secondary)
+                if budgetMode == .classic {
+                    Text("\(budget.percentage, specifier: "%.0f")%")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.secondary)
+                }
             }
 
-            if usesSharedPool {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Бюджет категории: \(currency(settledAmount))")
-                        .font(.subheadline.weight(.semibold))
-
-                    CategoryBudgetIndicatorView(
-                        category: allocation,
-                        currencyCode: "UAH"
-                    )
-                }
-            } else {
+            if budgetMode == .classic {
                 Text("Зачислено \(currency(settledAmount)) из \(currency(budget.monthlyAmount))")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
 
-            VStack(alignment: .leading, spacing: 10) {
-                Text("Текущие")
-                    .font(.subheadline.weight(.semibold))
+            if budgetMode == .categoryPool && budget.type == .wants {
+                Text("Нажатием добавьте желаемые категории затрат")
+                    .font(.caption)
                     .foregroundStyle(.secondary)
+            }
 
-                ForEach(activeCards) { card in
-                    onboardingSubcategoryCard(
-                        card,
-                        totalIncome: preview?.distribution.income ?? 0,
-                        usesSharedPool: usesSharedPool
-                    )
+            if !activeCards.isEmpty {
+                VStack(alignment: .leading, spacing: 10) {
+                    if budgetMode == .classic {
+                        Text("Текущие")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                    }
+
+                    ForEach(activeCards) { card in
+                        onboardingSubcategoryCard(
+                            card,
+                            totalIncome: preview?.distribution.income ?? 0,
+                            usesSharedPool: usesSharedPool
+                        )
+                    }
                 }
             }
 
             if !recommendedCards.isEmpty {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("Рекомендуемые")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.secondary)
+                    if budgetMode == .classic {
+                        Text("Рекомендуемые")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                    }
 
                     ForEach(recommendedCards) { card in
                         onboardingSubcategoryCard(
@@ -777,7 +829,7 @@ struct StartOnboardingFlowView: View {
 
                 Spacer()
 
-                if !usesSharedPool {
+                if budgetMode == .classic {
                     Text("От дохода: \(percentText(incomeShare))")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
@@ -794,17 +846,15 @@ struct StartOnboardingFlowView: View {
                     )
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(AppTheme.warning)
-                } else if usesSharedPool, descriptor.moneyBehavior == .expenseTracker {
-                    Label("Учёт расходов из бюджета категории", systemImage: "list.bullet.rectangle")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(isInactiveRecommendation ? .secondary : AppTheme.accent)
-                } else {
+                } else if descriptor.moneyBehavior != .expenseTracker {
                     Text(cardCurrency(allocation?.allocatedAmount ?? 0, descriptor: descriptor))
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(isInactiveRecommendation ? .secondary : .primary)
                 }
 
-                Text(descriptor.note ?? " ")
+                Text(budgetMode == .categoryPool && descriptor.systemKey == .currency
+                    ? "Валютные накопления"
+                    : (descriptor.note ?? " "))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
@@ -878,7 +928,7 @@ struct StartOnboardingFlowView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 14))
             }
 
-            if currentStep < 5 {
+            if currentStep < stepCount {
                 Button {
                     currentStep += 1
                 } label: {
@@ -984,9 +1034,9 @@ struct StartOnboardingFlowView: View {
     }
 
     private var stepTitle: String {
-        switch currentStep {
+        switch contentStep {
         case 1:
-            return "Финансы и жилье"
+            return budgetMode == .categoryPool ? "Ваши данные" : "Финансы и жилье"
         case 2:
             return "Иждивенцы"
         case 3:
@@ -999,7 +1049,7 @@ struct StartOnboardingFlowView: View {
     }
 
     private var stepDescription: String {
-        switch currentStep {
+        switch contentStep {
         case 1:
             return budgetMode == .categoryPool
                 ? "Введите данные, чтобы рассчитать бюджеты категорий и обязательный резерв жилья."
@@ -1049,9 +1099,9 @@ struct StartOnboardingFlowView: View {
     }
 
     private var canAdvance: Bool {
-        switch currentStep {
+        switch contentStep {
         case 1:
-            return isStepOneValid
+            return isStepOneValid && (budgetMode == .classic || isStepTwoValid)
         case 2:
             return isStepTwoValid
         case 3:

@@ -1005,6 +1005,21 @@ final class BudgetViewModel: ObservableObject {
         var sub = settings.categories[categoryIndex].subcategories[subIndex]
 
         let normalizedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if sub.moneyBehavior == .expenseTracker || sub.moneyBehavior == .reservedExpense {
+            guard !normalizedName.isEmpty else { return }
+            if sub.moneyBehavior == .reservedExpense {
+                guard minLimit > 0 else { return }
+                sub.minLimit = minLimit
+            }
+            if !sub.isSystem {
+                sub.name = normalizedName
+                sub.iconName = SubcategoryIconCatalog.normalized(iconName)
+            }
+            sub.normalizeBudgetParameters()
+            settings.categories[categoryIndex].subcategories[subIndex] = sub
+            recalculate()
+            return
+        }
         let normalizedPercentage = max(0, percentage)
         guard normalizedPercentage > 0 else { return }
 
@@ -1060,6 +1075,15 @@ final class BudgetViewModel: ObservableObject {
             guard let subIndex = settings.categories[categoryIndex].subcategories.firstIndex(where: {
                 $0.isSystem && $0.systemKey == setup.systemKey
             }) else { continue }
+
+            let behavior = settings.categories[categoryIndex].subcategories[subIndex].moneyBehavior
+            if behavior == .expenseTracker { continue }
+            if behavior == .reservedExpense {
+                guard setup.minLimit > 0 else { continue }
+                settings.categories[categoryIndex].subcategories[subIndex].minLimit = setup.minLimit
+                didChange = true
+                continue
+            }
 
             let normalizedPercentage = max(0, setup.percentage)
             var normalizedMinLimit = max(0, setup.minLimit)
@@ -1130,12 +1154,20 @@ final class BudgetViewModel: ObservableObject {
 
         if configuration.coversDeficitsFromFreeCapital {
             let allocationsBeforeCoverage = allocatedBySubcategoryID
-            allocationEngine.coverOnboardingDeficitsFromBank(
+            let baselinesBeforeCoverage = categoryTargetBaselineByID
+            allocationEngine.applyOnboardingCapital(
                 settings: settings,
                 policy: configuration.capitalCoveragePolicy,
+                categoryTargetBaselineByID: &categoryTargetBaselineByID,
+                categoryPoolAvailableByID: &categoryPoolAvailableByID,
                 allocatedBySubcategoryID: &allocatedBySubcategoryID,
                 bankBalance: &bankBalance,
-                distributedBySubcategoryID: &lastBankAutoDistributedBySubcategoryID
+                lastIncomeToBankByCategoryID: &lastIncomeToBankByCategoryID,
+                lastBankAutoDistributedBySubcategoryID: &lastBankAutoDistributedBySubcategoryID
+            )
+            recordMonthlyCategoryIncomeChanges(
+                from: baselinesBeforeCoverage,
+                to: categoryTargetBaselineByID
             )
             recordMonthlyOtherIncomingChanges(
                 from: allocationsBeforeCoverage,
@@ -1601,14 +1633,14 @@ final class BudgetViewModel: ObservableObject {
         let effectiveRequiresMinimumAmount = usesSharedPoolTracker ? false : requiresMinimumAmount
         let requestedMinLimit = usesSharedPoolTracker ? 0 : max(0, minLimit)
         guard !trimmedName.isEmpty,
-              normalizedPercentage > 0,
+              (usesSharedPoolTracker || normalizedPercentage > 0),
               (!effectiveRequiresMinimumAmount || requestedMinLimit > 0) else {
             return .failure(.invalidParameters)
         }
 
         let currentTotal = settings.categories[categoryIndex].subcategories.reduce(0) { $0 + $1.percentage }
         let freePercent = max(0, 100 - currentTotal)
-        guard normalizedPercentage <= freePercent + 0.0001 else {
+        guard usesSharedPoolTracker || normalizedPercentage <= freePercent + 0.0001 else {
             return .failure(.percentageLimitExceeded)
         }
 
@@ -2014,6 +2046,11 @@ final class BudgetViewModel: ObservableObject {
     }
 
     private func syncCategoryPoolStorageWithSettings() {
+        // Возвращаем остаток, сохранённый предыдущей версией в «Финансах»,
+        // в свободный капитал при отмене этой возможности.
+        for category in settings.categories where category.budgetBehavior != .sharedPool {
+            bankBalance += max(0, categoryPoolAvailableByID.removeValue(forKey: category.id) ?? 0)
+        }
         let validCategoryIDs = Set(
             settings.categories
                 .filter { $0.budgetBehavior == .sharedPool }
@@ -2864,6 +2901,7 @@ final class BudgetViewModel: ObservableObject {
             let category = settings.categories[categoryIndex]
 
             for subcategoryIndex in settings.categories[categoryIndex].subcategories.indices {
+                settings.categories[categoryIndex].subcategories[subcategoryIndex].normalizeBudgetParameters()
                 let subcategory = settings.categories[categoryIndex].subcategories[subcategoryIndex]
                 settings.categories[categoryIndex].subcategories[subcategoryIndex].priority =
                     canonicalPriority(for: subcategory, in: category).rawValue

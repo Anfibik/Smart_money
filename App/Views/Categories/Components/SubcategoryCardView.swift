@@ -297,7 +297,7 @@ struct SubcategoryCardView: View {
     }
 
     private var minimumRow: some View {
-        Text("мин.: \(formattedAmount(subcategory.minLimit ?? 0))")
+        Text("\(subcategory.moneyBehavior == .reservedExpense ? "резерв:" : "мин.:") \(formattedAmount(subcategory.minLimit ?? 0))")
             .font(.caption2)
             .foregroundStyle(.secondary)
             .lineLimit(1)

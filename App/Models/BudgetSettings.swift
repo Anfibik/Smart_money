@@ -1,6 +1,6 @@
 import Foundation
 
-/// Единственная точка, где разработчик выбирает режим для нового онбординга.
+/// Режим, выбранный по умолчанию на экране подтверждения новой установки.
 /// После завершения онбординга выбранное значение хранится в `BudgetSettings`.
 enum DeveloperBudgetConfiguration {
     static let onboardingMode: AppBudgetMode = .categoryPool
@@ -41,9 +41,9 @@ struct RecommendedCardTemplate: Codable, Hashable, Identifiable {
         self.name = name
         self.iconName = iconName
         self.description = description
-        self.percentage = percentage
-        self.minLimit = minLimit
-        self.maxLimit = maxLimit
+        self.percentage = moneyBehavior == .expenseTracker ? 0 : percentage
+        self.minLimit = moneyBehavior == .expenseTracker ? nil : minLimit
+        self.maxLimit = moneyBehavior == .expenseTracker ? nil : maxLimit
         self.priority = priority
         self.fundingMode = fundingMode
         self.moneyBehavior = moneyBehavior
@@ -70,7 +70,7 @@ struct RecommendedCardTemplate: Codable, Hashable, Identifiable {
     static let standard: [RecommendedCardTemplate] = standard(for: .classic)
 
     static func standard(for budgetMode: AppBudgetMode) -> [RecommendedCardTemplate] {
-        SystemCardCatalog.standard.recommendedDefinitions.map {
+        SystemCardCatalog.standard.recommendedDefinitions(for: budgetMode).map {
             RecommendedCardTemplate(
                 systemKey: $0.systemKey,
                 categoryType: $0.categoryType,
