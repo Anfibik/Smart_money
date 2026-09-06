@@ -186,14 +186,11 @@ final class BudgetViewModelExpenseTests: XCTestCase {
             housingType: .rented,
             housingCost: 20_000.49,
             hasCar: true,
-            dependentsCount: 1,
-            elderlyDependentsCount: 0,
             childrenCount: 1,
             petsCount: 1,
             hasCredit: true,
             creditMonthlyPayment: 7_500.75,
             strategy: .stability,
-            customCards: [],
             selectedRecommendationKeys: [.currency],
             foreignCurrencyAmount: 1_234.56
         )

@@ -17,7 +17,7 @@ struct SubcategoryListView: View {
         ScrollView {
             VStack(spacing: 12) {
                 if let category = currentCategory {
-                    ForEach(category.subcategoryAllocations) { sub in
+                    ForEach(category.subcategoryAllocations.filter(\.isVisible)) { sub in
                         Button {
                             selectedSubcategory = sub
                             expenseInput = ""

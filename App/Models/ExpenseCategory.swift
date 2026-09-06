@@ -1,30 +1,5 @@
 import Foundation
 
-enum AppBudgetMode: String, Codable, CaseIterable, Hashable, Identifiable {
-    case classic
-    case categoryPool
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .classic:
-            return "Классический"
-        case .categoryPool:
-            return "Общий бюджет"
-        }
-    }
-
-    var onboardingDescription: String {
-        switch self {
-        case .classic:
-            return "Бюджет категории заранее распределяется между её карточками."
-        case .categoryPool:
-            return "Деньги остаются в категории и переходят в выбранную карточку при трате. Жильё резервируется заранее."
-        }
-    }
-}
-
 enum CategoryBudgetBehavior: String, Codable, Hashable {
     /// Доход категории заранее распределяется между её карточками.
     case allocatedToCards
@@ -39,9 +14,6 @@ enum CardMoneyBehavior: String, Codable, Hashable {
 
     /// Карточка фиксирует траты из общего бюджета категории.
     case expenseTracker
-
-    /// Карточка заранее резервирует часть общего бюджета категории.
-    case reservedExpense
 
     /// Карточка категории «Финансы», работающая по текущим финансовым правилам.
     case financeAccount
@@ -69,29 +41,29 @@ enum ExpenseCategoryType: String, Codable, CaseIterable, Hashable {
         }
     }
 
-    func budgetBehavior(for appMode: AppBudgetMode) -> CategoryBudgetBehavior {
-        switch appMode {
-        case .classic:
-            return .allocatedToCards
-        case .categoryPool:
-            return self == .savings ? .allocatedToCards : .sharedPool
-        }
+    var budgetBehavior: CategoryBudgetBehavior {
+        self == .savings ? .allocatedToCards : .sharedPool
+    }
+
+    var allowsUserCreatedCards: Bool {
+        self != .essentials
     }
 
     func defaultCardMoneyBehavior(
-        for appMode: AppBudgetMode,
         systemKey: SystemSubcategoryKey? = nil
     ) -> CardMoneyBehavior {
-        if self == .savings {
-            return .financeAccount
-        }
+        if self == .savings { return .financeAccount }
+        return .expenseTracker
+    }
+}
 
-        switch appMode {
-        case .classic:
-            return .allocatedExpense
-        case .categoryPool:
-            return systemKey == .housing ? .reservedExpense : .expenseTracker
-        }
+struct CategoryBudgetReserve: Codable, Hashable {
+    let systemKey: SystemSubcategoryKey
+    var targetAmount: Double
+
+    init(systemKey: SystemSubcategoryKey, targetAmount: Double) {
+        self.systemKey = systemKey
+        self.targetAmount = max(0, targetAmount)
     }
 }
 
@@ -104,6 +76,9 @@ struct ExpenseCategory: Identifiable, Codable, Hashable {
 
     let budgetBehavior: CategoryBudgetBehavior
 
+    /// Деньги категории, доступные только указанной системной карточке.
+    var reserve: CategoryBudgetReserve?
+
     var subcategories: [Subcategory]
 
     init(
@@ -111,12 +86,14 @@ struct ExpenseCategory: Identifiable, Codable, Hashable {
         type: ExpenseCategoryType,
         percentage: Double,
         budgetBehavior: CategoryBudgetBehavior = .allocatedToCards,
+        reserve: CategoryBudgetReserve? = nil,
         subcategories: [Subcategory]
     ) {
         self.id = id
         self.type = type
         self.percentage = percentage
         self.budgetBehavior = budgetBehavior
+        self.reserve = reserve
         self.subcategories = subcategories
     }
 
@@ -125,6 +102,7 @@ struct ExpenseCategory: Identifiable, Codable, Hashable {
         case type
         case percentage
         case budgetBehavior
+        case reserve
         case subcategories
     }
 
@@ -137,6 +115,7 @@ struct ExpenseCategory: Identifiable, Codable, Hashable {
             CategoryBudgetBehavior.self,
             forKey: .budgetBehavior
         ) ?? .allocatedToCards
+        reserve = try container.decodeIfPresent(CategoryBudgetReserve.self, forKey: .reserve)
         subcategories = try container.decodeIfPresent(
             [Subcategory].self,
             forKey: .subcategories
@@ -149,6 +128,7 @@ struct ExpenseCategory: Identifiable, Codable, Hashable {
         try container.encode(type, forKey: .type)
         try container.encode(percentage, forKey: .percentage)
         try container.encode(budgetBehavior, forKey: .budgetBehavior)
+        try container.encodeIfPresent(reserve, forKey: .reserve)
         try container.encode(subcategories, forKey: .subcategories)
     }
 

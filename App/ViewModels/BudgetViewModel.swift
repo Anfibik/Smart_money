@@ -81,6 +81,7 @@ struct ExpenseFundingPreview: Hashable {
 enum AddSubcategoryError: String, Error, Identifiable {
     case invalidParameters
     case categoryNotFound
+    case categoryIsFixed
     case percentageLimitExceeded
     case insufficientCoverage
     case coverageSelectionRequired
@@ -96,6 +97,8 @@ enum AddSubcategoryError: String, Error, Identifiable {
             return "Проверьте название, процент и обязательные поля карточки."
         case .categoryNotFound:
             return "Категория больше недоступна. Закройте форму и попробуйте снова."
+        case .categoryIsFixed:
+            return "Состав категории «Основные» фиксирован."
         case .percentageLimitExceeded:
             return "Свободный процент категории изменился. Укажите меньшее значение."
         case .insufficientCoverage:
@@ -116,6 +119,7 @@ private struct BudgetOperationStateSnapshot {
     let income: Double
     let bankBalance: Double
     let categoryPoolAvailableByID: [UUID: Double]
+    let categoryReserveAvailableByID: [UUID: Double]
     let monthlyCategoryIncomeByID: [UUID: Double]
     let allocatedBySubcategoryID: [UUID: Double]
     let spentBySubcategoryID: [UUID: Double]
@@ -194,6 +198,7 @@ final class BudgetViewModel: ObservableObject {
     @Published private(set) var storageRecoveryReport: StorageRecoveryReport
 
     private var categoryPoolAvailableByID: [UUID: Double] = [:]
+    private var categoryReserveAvailableByID: [UUID: Double] = [:]
     private var monthlyCategoryIncomeByID: [UUID: Double] = [:]
     private var allocatedBySubcategoryID: [UUID: Double] = [:]
     private var categoryTargetBaselineByID: [UUID: Double] = [:]
@@ -247,6 +252,7 @@ final class BudgetViewModel: ObservableObject {
 
         normalizePriorityRules()
         syncCategoryPoolStorageWithSettings()
+        syncCategoryReserveStorageWithSettings()
         syncAllocationStorageWithSettings()
         syncTargetBaselineStorageWithSettings()
         syncLastIncomeToBankStorageWithSettings()
@@ -299,6 +305,7 @@ final class BudgetViewModel: ObservableObject {
         bankBalance = 0
         lastIncomeAmount = 0
         categoryPoolAvailableByID = [:]
+        categoryReserveAvailableByID = [:]
         monthlyCategoryIncomeByID = [:]
         allocatedBySubcategoryID = [:]
         categoryTargetBaselineByID = [:]
@@ -307,6 +314,7 @@ final class BudgetViewModel: ObservableObject {
         clearMonthlyTracking()
         monthlyTrackingMonthKey = Self.makeMonthKey()
         syncCategoryPoolStorageWithSettings()
+        syncCategoryReserveStorageWithSettings()
         syncAllocationStorageWithSettings()
         syncTargetBaselineStorageWithSettings()
         syncLastIncomeToBankStorageWithSettings()
@@ -350,6 +358,7 @@ final class BudgetViewModel: ObservableObject {
         bankBalance = 0
 
         categoryPoolAvailableByID = [:]
+        categoryReserveAvailableByID = [:]
         monthlyCategoryIncomeByID = [:]
         allocatedBySubcategoryID = [:]
         categoryTargetBaselineByID = [:]
@@ -365,6 +374,7 @@ final class BudgetViewModel: ObservableObject {
         }
 
         syncCategoryPoolStorageWithSettings()
+        syncCategoryReserveStorageWithSettings()
         syncAllocationStorageWithSettings()
         syncTargetBaselineStorageWithSettings()
         syncLastIncomeToBankStorageWithSettings()
@@ -437,6 +447,7 @@ final class BudgetViewModel: ObservableObject {
         historyStorage.scheduleReplaceAll(historyEvents.sorted { $0.createdAt < $1.createdAt })
         refreshLastIncomeAmountFromHistory()
         syncCategoryPoolStorageWithSettings()
+        syncCategoryReserveStorageWithSettings()
         syncAllocationStorageWithSettings()
         syncTargetBaselineStorageWithSettings()
         syncLastIncomeToBankStorageWithSettings()
@@ -490,10 +501,10 @@ final class BudgetViewModel: ObservableObject {
     }
 
     func updateSettings(_ newSettings: BudgetSettings) {
-        guard newSettings.budgetMode == settings.budgetMode else { return }
         settings = newSettings
         normalizePriorityRules()
         syncCategoryPoolStorageWithSettings()
+        syncCategoryReserveStorageWithSettings()
         syncAllocationStorageWithSettings()
         syncTargetBaselineStorageWithSettings()
         syncLastIncomeToBankStorageWithSettings()
@@ -589,12 +600,15 @@ final class BudgetViewModel: ObservableObject {
         guard let target = category.subcategories.first(where: { $0.id == subcategoryID }) else { return nil }
 
         if category.budgetBehavior == .sharedPool,
-           (target.moneyBehavior == .expenseTracker || target.moneyBehavior == .reservedExpense) {
+           target.moneyBehavior == .expenseTracker {
             var remainingNeed = normalizedAmount
             var immediateLines: [ExpenseFundingLine] = []
 
-            if target.moneyBehavior == .reservedExpense {
-                let reserveContribution = min(availableBalance(for: target), remainingNeed)
+            if category.reserve?.systemKey == target.systemKey {
+                let reserveContribution = min(
+                    categoryReserveAvailableByID[category.id, default: 0],
+                    remainingNeed
+                )
                 if reserveContribution > 0.0001 {
                     immediateLines.append(
                         ExpenseFundingLine(
@@ -1005,12 +1019,8 @@ final class BudgetViewModel: ObservableObject {
         var sub = settings.categories[categoryIndex].subcategories[subIndex]
 
         let normalizedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        if sub.moneyBehavior == .expenseTracker || sub.moneyBehavior == .reservedExpense {
+        if sub.moneyBehavior == .expenseTracker {
             guard !normalizedName.isEmpty else { return }
-            if sub.moneyBehavior == .reservedExpense {
-                guard minLimit > 0 else { return }
-                sub.minLimit = minLimit
-            }
             if !sub.isSystem {
                 sub.name = normalizedName
                 sub.iconName = SubcategoryIconCatalog.normalized(iconName)
@@ -1078,12 +1088,6 @@ final class BudgetViewModel: ObservableObject {
 
             let behavior = settings.categories[categoryIndex].subcategories[subIndex].moneyBehavior
             if behavior == .expenseTracker { continue }
-            if behavior == .reservedExpense {
-                guard setup.minLimit > 0 else { continue }
-                settings.categories[categoryIndex].subcategories[subIndex].minLimit = setup.minLimit
-                didChange = true
-                continue
-            }
 
             let normalizedPercentage = max(0, setup.percentage)
             var normalizedMinLimit = max(0, setup.minLimit)
@@ -1111,7 +1115,6 @@ final class BudgetViewModel: ObservableObject {
 
     func applyStartOnboardingConfiguration(_ configuration: StartOnboardingConfiguration) {
         let roundedInput = configuration.input.roundedForInitialFormation()
-        guard roundedInput.budgetMode == configuration.settings.budgetMode else { return }
         settings = configuration.settings
         normalizePriorityRules()
         let initialDistributionAmount = min(
@@ -1124,6 +1127,7 @@ final class BudgetViewModel: ObservableObject {
 
         allocatedBySubcategoryID = [:]
         categoryPoolAvailableByID = [:]
+        categoryReserveAvailableByID = [:]
         monthlyCategoryIncomeByID = [:]
         categoryTargetBaselineByID = [:]
         lastIncomeToBankByCategoryID = [:]
@@ -1132,6 +1136,7 @@ final class BudgetViewModel: ObservableObject {
         monthlyTrackingMonthKey = Self.makeMonthKey()
 
         syncCategoryPoolStorageWithSettings()
+        syncCategoryReserveStorageWithSettings()
         syncAllocationStorageWithSettings()
         syncTargetBaselineStorageWithSettings()
         syncLastIncomeToBankStorageWithSettings()
@@ -1152,22 +1157,14 @@ final class BudgetViewModel: ObservableObject {
             allocatedBySubcategoryID[currencyCard.id] = roundToWholeHryvnia(roundedInput.foreignCurrencyAmount)
         }
 
-        if configuration.coversDeficitsFromFreeCapital {
+        if configuration.fundsEmergencyFromFreeCapital {
             let allocationsBeforeCoverage = allocatedBySubcategoryID
-            let baselinesBeforeCoverage = categoryTargetBaselineByID
             allocationEngine.applyOnboardingCapital(
                 settings: settings,
                 policy: configuration.capitalCoveragePolicy,
-                categoryTargetBaselineByID: &categoryTargetBaselineByID,
-                categoryPoolAvailableByID: &categoryPoolAvailableByID,
                 allocatedBySubcategoryID: &allocatedBySubcategoryID,
                 bankBalance: &bankBalance,
-                lastIncomeToBankByCategoryID: &lastIncomeToBankByCategoryID,
                 lastBankAutoDistributedBySubcategoryID: &lastBankAutoDistributedBySubcategoryID
-            )
-            recordMonthlyCategoryIncomeChanges(
-                from: baselinesBeforeCoverage,
-                to: categoryTargetBaselineByID
             )
             recordMonthlyOtherIncomingChanges(
                 from: allocationsBeforeCoverage,
@@ -1185,6 +1182,12 @@ final class BudgetViewModel: ObservableObject {
 
         let subcategory = settings.categories[categoryIndex].subcategories[subIndex]
         guard !subcategory.isRequired else { return }
+
+        if categoryType == .essentials, subcategory.isSystem {
+            settings.categories[categoryIndex].subcategories[subIndex].isVisible = false
+            recalculate()
+            return
+        }
 
         let allocated = allocatedBySubcategoryID[subcategoryID, default: 0]
         let remaining = max(0, allocated - subcategory.spentAmount)
@@ -1204,6 +1207,33 @@ final class BudgetViewModel: ObservableObject {
     func availableRecommendedCards(
         for categoryType: ExpenseCategoryType
     ) -> [RecommendedCardTemplate] {
+        if categoryType == .essentials {
+            guard let category = settings.categories.first(where: { $0.type == .essentials }) else {
+                return []
+            }
+            return category.subcategories.compactMap { subcategory in
+                guard subcategory.isSystem,
+                      !subcategory.isVisible,
+                      let systemKey = subcategory.systemKey else {
+                    return nil
+                }
+                return RecommendedCardTemplate(
+                    systemKey: systemKey,
+                    categoryType: .essentials,
+                    name: subcategory.name,
+                    iconName: subcategory.iconName,
+                    description: hiddenEssentialsCardDescription(for: subcategory),
+                    percentage: subcategory.percentage,
+                    minLimit: subcategory.minLimit,
+                    maxLimit: subcategory.maxLimit,
+                    priority: subcategory.priority,
+                    fundingMode: subcategory.fundingMode,
+                    moneyBehavior: subcategory.moneyBehavior,
+                    balanceCurrencyCode: subcategory.balanceCurrencyCode
+                )
+            }
+        }
+
         let activeKeys = Set(
             settings.categories
                 .first(where: { $0.type == categoryType })?
@@ -1217,6 +1247,15 @@ final class BudgetViewModel: ObservableObject {
 
     @discardableResult
     func addRecommendedSubcategory(systemKey: SystemSubcategoryKey) -> Bool {
+        if let categoryIndex = settings.categories.firstIndex(where: { $0.type == .essentials }),
+           let subcategoryIndex = settings.categories[categoryIndex].subcategories.firstIndex(where: {
+               $0.systemKey == systemKey && !$0.isVisible
+           }) {
+            settings.categories[categoryIndex].subcategories[subcategoryIndex].isVisible = true
+            recalculate()
+            return true
+        }
+
         guard let template = settings.recommendationTemplates.first(where: {
             $0.systemKey == systemKey
         }),
@@ -1235,6 +1274,26 @@ final class BudgetViewModel: ObservableObject {
         normalizePriorityRules()
         recalculate()
         return true
+    }
+
+    private func hiddenEssentialsCardDescription(for subcategory: Subcategory) -> String {
+        switch subcategory.systemKey {
+        case .children:
+            switch subcategory.name {
+            case "Партнер":
+                return "Расходы партнёра, кроме питания и здоровья"
+            case "Дети":
+                return "Все детские расходы, кроме питания и здоровья"
+            default:
+                return "Общие затраты на семью и обеспечение ребенка"
+            }
+        case .housing:
+            return "Аренда, налоги, коммунальные."
+        case let systemKey?:
+            return SystemCardCatalog.standard.definition(for: systemKey).description
+        case nil:
+            return ""
+        }
     }
 
     func remainingForSubcategory(
@@ -1420,7 +1479,7 @@ final class BudgetViewModel: ObservableObject {
         let category = settings.categories[categoryIndex]
         let target = category.subcategories[subcategoryIndex]
         if category.budgetBehavior == .sharedPool,
-           (target.moneyBehavior == .expenseTracker || target.moneyBehavior == .reservedExpense) {
+           target.moneyBehavior == .expenseTracker {
             return performSharedPoolExpense(
                 categoryIndex: categoryIndex,
                 subcategoryIndex: subcategoryIndex,
@@ -1556,16 +1615,20 @@ final class BudgetViewModel: ObservableObject {
     ) -> Bool {
         let category = settings.categories[categoryIndex]
         let target = category.subcategories[subcategoryIndex]
-        let reserveContribution = target.moneyBehavior == .reservedExpense
-            ? min(availableBalance(for: target), amount)
+        let reserveContribution = category.reserve?.systemKey == target.systemKey
+            ? min(categoryReserveAvailableByID[category.id, default: 0], amount)
             : 0
         let poolContribution = roundToCents(max(0, amount - reserveContribution))
         let availablePool = categoryPoolAvailableByID[category.id, default: 0]
         guard poolContribution <= availablePool + 0.0001 else { return false }
 
         let operationBefore = makeOperationSnapshot()
+        categoryReserveAvailableByID[category.id] = max(
+            0,
+            categoryReserveAvailableByID[category.id, default: 0] - reserveContribution
+        )
         categoryPoolAvailableByID[category.id] = max(0, availablePool - poolContribution)
-        allocatedBySubcategoryID[target.id, default: 0] += poolContribution
+        allocatedBySubcategoryID[target.id, default: 0] += amount
         settings.categories[categoryIndex].subcategories[subcategoryIndex].spentAmount += amount
 
         guard hasValidMoneyInvariants() else {
@@ -1628,8 +1691,11 @@ final class BudgetViewModel: ObservableObject {
             return .failure(.categoryNotFound)
         }
         let category = settings.categories[categoryIndex]
+        guard category.type.allowsUserCreatedCards || category.budgetBehavior != .sharedPool else {
+            return .failure(.categoryIsFixed)
+        }
         let usesSharedPoolTracker = category.budgetBehavior == .sharedPool
-            && categoryType.defaultCardMoneyBehavior(for: settings.budgetMode) == .expenseTracker
+            && categoryType.defaultCardMoneyBehavior() == .expenseTracker
         let effectiveRequiresMinimumAmount = usesSharedPoolTracker ? false : requiresMinimumAmount
         let requestedMinLimit = usesSharedPoolTracker ? 0 : max(0, minLimit)
         guard !trimmedName.isEmpty,
@@ -1685,7 +1751,7 @@ final class BudgetViewModel: ObservableObject {
             requiresMinimumAmount: effectiveRequiresMinimumAmount,
             maxLimit: normalizedMaxLimit > 0 ? normalizedMaxLimit : nil,
             priority: SubcategoryPriorityLevel.low.rawValue,
-            moneyBehavior: categoryType.defaultCardMoneyBehavior(for: settings.budgetMode)
+            moneyBehavior: categoryType.defaultCardMoneyBehavior()
         )
 
         settings.categories[categoryIndex].subcategories.append(subcategory)
@@ -2067,6 +2133,43 @@ final class BudgetViewModel: ObservableObject {
         }
     }
 
+    private func syncCategoryReserveStorageWithSettings() {
+        let categoriesByID = Dictionary(uniqueKeysWithValues: settings.categories.map { ($0.id, $0) })
+
+        for (categoryID, amount) in categoryReserveAvailableByID
+        where categoriesByID[categoryID] == nil {
+            bankBalance += max(0, amount)
+        }
+        categoryReserveAvailableByID = categoryReserveAvailableByID.filter {
+            categoriesByID[$0.key] != nil
+        }
+
+        for category in settings.categories {
+            guard category.budgetBehavior == .sharedPool,
+                  let reserve = category.reserve else {
+                let released = max(0, categoryReserveAvailableByID.removeValue(forKey: category.id) ?? 0)
+                if category.budgetBehavior == .sharedPool {
+                    categoryPoolAvailableByID[category.id, default: 0] += released
+                } else {
+                    bankBalance += released
+                }
+                continue
+            }
+
+            let current = max(0, categoryReserveAvailableByID[category.id, default: 0])
+            let target = max(0, reserve.targetAmount)
+            if current > target {
+                categoryReserveAvailableByID[category.id] = target
+                categoryPoolAvailableByID[category.id, default: 0] += current - target
+            } else {
+                let availablePool = max(0, categoryPoolAvailableByID[category.id, default: 0])
+                let transfer = min(availablePool, target - current)
+                categoryReserveAvailableByID[category.id] = current + transfer
+                categoryPoolAvailableByID[category.id] = availablePool - transfer
+            }
+        }
+    }
+
     private func syncAllocationStorageWithSettings() {
         let validIDs = Set(settings.categories.flatMap { $0.subcategories.map(\.id) })
 
@@ -2128,6 +2231,7 @@ final class BudgetViewModel: ObservableObject {
             settings: settings,
             categoryTargetBaselineByID: &categoryTargetBaselineByID,
             categoryPoolAvailableByID: &categoryPoolAvailableByID,
+            categoryReserveAvailableByID: &categoryReserveAvailableByID,
             allocatedBySubcategoryID: &allocatedBySubcategoryID,
             bankBalance: &bankBalance,
             lastIncomeToBankByCategoryID: &lastIncomeToBankByCategoryID,
@@ -2166,6 +2270,7 @@ final class BudgetViewModel: ObservableObject {
                     name: subcategory.name,
                     isSystem: subcategory.isSystem,
                     isRequired: subcategory.isRequired,
+                    isVisible: subcategory.isVisible,
                     systemKey: subcategory.systemKey,
                     iconName: subcategory.iconName,
                     basePercentage: subcategory.percentage,
@@ -2199,9 +2304,7 @@ final class BudgetViewModel: ObservableObject {
             let poolAvailableAmount = category.budgetBehavior == .sharedPool
                 ? categoryPoolAvailableByID[category.id, default: 0]
                 : 0
-            let reservedAmount = subcategoryAllocations
-                .filter { $0.moneyBehavior == .reservedExpense }
-                .reduce(0) { $0 + $1.remainingAmount }
+            let reservedAmount = categoryReserveAvailableByID[category.id, default: 0]
             let spentAmount = subcategoryAllocations
                 .filter(\.participatesInAutomaticAllocation)
                 .reduce(0) { $0 + $1.spentAmount }
@@ -2226,6 +2329,7 @@ final class BudgetViewModel: ObservableObject {
                 type: category.type,
                 percentage: category.percentage,
                 budgetBehavior: category.budgetBehavior,
+                reserveSystemKey: category.reserve?.systemKey,
                 allocatedAmount: roundToCents(categoryAllocatedAmount),
                 availableAmount: roundToCents(
                     category.budgetBehavior == .sharedPool
@@ -2234,7 +2338,7 @@ final class BudgetViewModel: ObservableObject {
                 ),
                 reservedAmount: roundToCents(reservedAmount),
                 spentAmount: roundToCents(spentAmount),
-                remainingAmount: roundToCents(poolAvailableAmount + cardRemainingAmount),
+                remainingAmount: roundToCents(poolAvailableAmount + reservedAmount + cardRemainingAmount),
                 monthlyIncomeAmount: roundToCents(categoryMonthlyIncome),
                 monthlyExpenseAmount: roundToCents(monthlyExpenseAmount),
                 monthlyOtherOutgoingAmount: roundToCents(monthlyOtherOutgoingAmount),
@@ -2278,7 +2382,8 @@ final class BudgetViewModel: ObservableObject {
         let poolAvailable = category.budgetBehavior == .sharedPool
             ? categoryPoolAvailableByID[category.id, default: 0]
             : 0
-        return cardAllocated + poolAvailable
+        let reserveAvailable = categoryReserveAvailableByID[category.id, default: 0]
+        return cardAllocated + poolAvailable + reserveAvailable
     }
 
     private func categoryCurrentRemaining(for category: ExpenseCategory) -> Double {
@@ -2292,7 +2397,8 @@ final class BudgetViewModel: ObservableObject {
         let poolAvailable = category.budgetBehavior == .sharedPool
             ? categoryPoolAvailableByID[category.id, default: 0]
             : 0
-        return cardRemaining + poolAvailable
+        let reserveAvailable = categoryReserveAvailableByID[category.id, default: 0]
+        return cardRemaining + poolAvailable + reserveAvailable
     }
 
     private func availableMoneyForNewMinLimit(categoryIndex: Int) -> Double {
@@ -2371,15 +2477,18 @@ final class BudgetViewModel: ObservableObject {
     private func roundInitialFormationMoneyToWholeHryvnia() {
         let allocationTotalBefore = allocatedBySubcategoryID.values.reduce(0, +)
             + categoryPoolAvailableByID.values.reduce(0, +)
+            + categoryReserveAvailableByID.values.reduce(0, +)
 
         InitialFormationMoneyRounder.roundAllocations(
             settings: settings,
             allocations: &allocatedBySubcategoryID
         )
         categoryPoolAvailableByID = categoryPoolAvailableByID.mapValues(roundToWholeHryvnia)
+        categoryReserveAvailableByID = categoryReserveAvailableByID.mapValues(roundToWholeHryvnia)
 
         let allocationTotalAfter = allocatedBySubcategoryID.values.reduce(0, +)
             + categoryPoolAvailableByID.values.reduce(0, +)
+            + categoryReserveAvailableByID.values.reduce(0, +)
         bankBalance = roundToWholeHryvnia(max(0, bankBalance + allocationTotalBefore - allocationTotalAfter))
         categoryTargetBaselineByID = categoryTargetBaselineByID.mapValues(roundToWholeHryvnia)
         monthlyCategoryIncomeByID = monthlyCategoryIncomeByID.mapValues(roundToWholeHryvnia)
@@ -2406,6 +2515,7 @@ final class BudgetViewModel: ObservableObject {
             income: income,
             bankBalance: bankBalance,
             categoryPoolAvailableByID: categoryPoolAvailableByID,
+            categoryReserveAvailableByID: categoryReserveAvailableByID,
             monthlyCategoryIncomeByID: monthlyCategoryIncomeByID,
             allocatedBySubcategoryID: allocatedBySubcategoryID,
             spentBySubcategoryID: currentSpentBySubcategoryID(),
@@ -2445,6 +2555,7 @@ final class BudgetViewModel: ObservableObject {
         income = snapshot.income
         bankBalance = snapshot.bankBalance
         categoryPoolAvailableByID = snapshot.categoryPoolAvailableByID
+        categoryReserveAvailableByID = snapshot.categoryReserveAvailableByID
         monthlyCategoryIncomeByID = snapshot.monthlyCategoryIncomeByID
         allocatedBySubcategoryID = snapshot.allocatedBySubcategoryID
         monthlyIncomeBySubcategoryID = snapshot.monthlyIncomeBySubcategoryID
@@ -2474,7 +2585,8 @@ final class BudgetViewModel: ObservableObject {
             return partialResult + entry.value
         }
         let sharedPoolTotal = categoryPoolAvailableByID.values.reduce(0, +)
-        return bankBalance + allocatedTotal + sharedPoolTotal
+        let sharedReserveTotal = categoryReserveAvailableByID.values.reduce(0, +)
+        return bankBalance + allocatedTotal + sharedPoolTotal + sharedReserveTotal
     }
 
     private func makeOperationDelta(
@@ -2487,6 +2599,10 @@ final class BudgetViewModel: ObservableObject {
             categoryPoolAvailableByIDDelta: encodeUUIDMapDelta(
                 before: before.categoryPoolAvailableByID,
                 after: after.categoryPoolAvailableByID
+            ),
+            categoryReserveAvailableByIDDelta: encodeUUIDMapDelta(
+                before: before.categoryReserveAvailableByID,
+                after: after.categoryReserveAvailableByID
             ),
             monthlyCategoryIncomeByIDDelta: encodeUUIDMapDelta(
                 before: before.monthlyCategoryIncomeByID,
@@ -2534,6 +2650,7 @@ final class BudgetViewModel: ObservableObject {
         bankBalance = max(0, nextBankBalance)
 
         guard applyReverseUUIDDelta(delta.categoryPoolAvailableByIDDelta, to: &categoryPoolAvailableByID),
+              applyReverseUUIDDelta(delta.categoryReserveAvailableByIDDelta, to: &categoryReserveAvailableByID),
               applyReverseUUIDDelta(delta.monthlyCategoryIncomeByIDDelta, to: &monthlyCategoryIncomeByID),
               applyReverseUUIDDelta(delta.allocatedBySubcategoryIDDelta, to: &allocatedBySubcategoryID),
               applyReverseUUIDDelta(delta.monthlyIncomeBySubcategoryIDDelta, to: &monthlyIncomeBySubcategoryID),
@@ -2561,6 +2678,11 @@ final class BudgetViewModel: ObservableObject {
 
         guard moneyMapIsValid(
             categoryPoolAvailableByID,
+            validIDs: validCategoryIDs,
+            tolerance: tolerance
+        ),
+        moneyMapIsValid(
+            categoryReserveAvailableByID,
             validIDs: validCategoryIDs,
             tolerance: tolerance
         ),
@@ -2691,6 +2813,7 @@ final class BudgetViewModel: ObservableObject {
             lastIncomeAmount: lastIncomeAmount,
             settings: settings,
             categoryPoolAvailableByID: encodeUUIDMap(categoryPoolAvailableByID),
+            categoryReserveAvailableByID: encodeUUIDMap(categoryReserveAvailableByID),
             monthlyCategoryIncomeByID: encodeUUIDMap(monthlyCategoryIncomeByID),
             allocatedBySubcategoryID: encodeUUIDMap(allocatedBySubcategoryID),
             categoryTargetBaselineByID: encodeUUIDMap(categoryTargetBaselineByID),
@@ -2718,6 +2841,7 @@ final class BudgetViewModel: ObservableObject {
         normalizePriorityRules()
 
         categoryPoolAvailableByID = decodeUUIDMap(persistedState.categoryPoolAvailableByID)
+        categoryReserveAvailableByID = decodeUUIDMap(persistedState.categoryReserveAvailableByID)
         monthlyCategoryIncomeByID = decodeUUIDMap(persistedState.monthlyCategoryIncomeByID)
         allocatedBySubcategoryID = decodeUUIDMap(persistedState.allocatedBySubcategoryID)
         categoryTargetBaselineByID = decodeUUIDMap(persistedState.categoryTargetBaselineByID)
@@ -2731,6 +2855,7 @@ final class BudgetViewModel: ObservableObject {
         bankBalance = max(0, persistedState.bankBalance)
 
         syncCategoryPoolStorageWithSettings()
+        syncCategoryReserveStorageWithSettings()
         syncAllocationStorageWithSettings()
         syncTargetBaselineStorageWithSettings()
         syncLastIncomeToBankStorageWithSettings()

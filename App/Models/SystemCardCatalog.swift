@@ -39,13 +39,6 @@ struct SystemCardCatalog {
         definitions.filter { $0.availability == .recommended }
     }
 
-    func recommendedDefinitions(for budgetMode: AppBudgetMode) -> [SystemCardDefinition] {
-        definitions.filter {
-            $0.availability == .recommended
-                || (budgetMode == .categoryPool && $0.categoryType == .wants)
-        }
-    }
-
     func recommendedDefinitions(
         for categoryType: ExpenseCategoryType
     ) -> [SystemCardDefinition] {
@@ -86,8 +79,9 @@ struct SystemCardCatalog {
         definition(.children, .essentials, "Все детские расходы, кроме питания и здоровья", 10, 0, .medium, .conditional),
         definition(.animals, .essentials, "Корм, уход, ветеринар", 3, 0, .medium, .conditional),
         definition(.transport, .essentials, "Общественный транспорт, такси", 5, 1_000, .medium, .active),
-        definition(.shopping, .wants, "Торговые центры, одежда и другие покупки", 15, 0, .high, .active),
-        definition(.entertainment, .wants, "Театры, прогулки, концерты, клубы...", 10, 0, .medium, .active),
+        definition(.communications, .essentials, "Мобильная связь, домашний интернет и необходимые цифровые сервисы", 0, 0, .medium, .active),
+        definition(.shopping, .wants, "Торговые центры, одежда и другие покупки", 15, 0, .high, .recommended),
+        definition(.entertainment, .wants, "Театры, прогулки, концерты, клубы...", 10, 0, .medium, .recommended),
         definition(.hobby, .wants, "Затраты на любимое дело", 5, 0, .medium, .recommended),
         definition(.travel, .wants, "Поездки, билеты, отпуск", 10, 0, .medium, .recommended),
         definition(.restaurants, .wants, "Кафе, рестораны, доставки и встречи вне дома", 20, 0, .medium, .recommended),

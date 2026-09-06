@@ -5,6 +5,7 @@ struct BudgetPersistedState: Codable {
     let lastIncomeAmount: Double
     let settings: BudgetSettings
     let categoryPoolAvailableByID: [String: Double]
+    let categoryReserveAvailableByID: [String: Double]
     let monthlyCategoryIncomeByID: [String: Double]
     let allocatedBySubcategoryID: [String: Double]
     let categoryTargetBaselineByID: [String: Double]
@@ -22,6 +23,7 @@ struct BudgetPersistedState: Codable {
         lastIncomeAmount: Double,
         settings: BudgetSettings,
         categoryPoolAvailableByID: [String: Double] = [:],
+        categoryReserveAvailableByID: [String: Double] = [:],
         monthlyCategoryIncomeByID: [String: Double] = [:],
         allocatedBySubcategoryID: [String: Double],
         categoryTargetBaselineByID: [String: Double],
@@ -38,6 +40,7 @@ struct BudgetPersistedState: Codable {
         self.lastIncomeAmount = lastIncomeAmount
         self.settings = settings
         self.categoryPoolAvailableByID = categoryPoolAvailableByID
+        self.categoryReserveAvailableByID = categoryReserveAvailableByID
         self.monthlyCategoryIncomeByID = monthlyCategoryIncomeByID
         self.allocatedBySubcategoryID = allocatedBySubcategoryID
         self.categoryTargetBaselineByID = categoryTargetBaselineByID
@@ -56,6 +59,7 @@ struct BudgetPersistedState: Codable {
         case lastIncomeAmount
         case settings
         case categoryPoolAvailableByID
+        case categoryReserveAvailableByID
         case monthlyCategoryIncomeByID
         case allocatedBySubcategoryID
         case categoryTargetBaselineByID
@@ -75,6 +79,7 @@ struct BudgetPersistedState: Codable {
         lastIncomeAmount = try container.decode(Double.self, forKey: .lastIncomeAmount)
         settings = try container.decode(BudgetSettings.self, forKey: .settings)
         categoryPoolAvailableByID = try container.decodeIfPresent([String: Double].self, forKey: .categoryPoolAvailableByID) ?? [:]
+        categoryReserveAvailableByID = try container.decodeIfPresent([String: Double].self, forKey: .categoryReserveAvailableByID) ?? [:]
         monthlyCategoryIncomeByID = try container.decodeIfPresent([String: Double].self, forKey: .monthlyCategoryIncomeByID) ?? [:]
         allocatedBySubcategoryID = try container.decode([String: Double].self, forKey: .allocatedBySubcategoryID)
         categoryTargetBaselineByID = try container.decode([String: Double].self, forKey: .categoryTargetBaselineByID)
@@ -112,7 +117,7 @@ final class PersistenceService {
 
     init(
         defaults: UserDefaults = .standard,
-        storageKey: String = "budget_state_v2",
+        storageKey: String = "budget_state_family_profile_v3",
         backupStorageKey: String? = nil,
         saveQueue: DispatchQueue = DispatchQueue(label: "smart-money.persistence-save", qos: .utility)
     ) {

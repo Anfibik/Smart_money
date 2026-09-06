@@ -22,16 +22,8 @@ struct ExpenseSheetView<ManagementDestination: View>: View {
     @State private var isManualWriteOffChoicePresented = false
     @State private var isCurrencyConversionPresented = false
 
-    private let keypadRows: [[ExpenseKeypadKey]] = [
-        [.digit("1"), .digit("2"), .digit("3")],
-        [.digit("4"), .digit("5"), .digit("6")],
-        [.digit("7"), .digit("8"), .digit("9")],
-        [.decimal, .digit("0"), .backspace]
-    ]
-
     private var enteredAmount: Double {
-        let normalized = expenseInput.replacingOccurrences(of: ",", with: ".")
-        return max(0, Double(normalized) ?? 0)
+        CurrencyInputFormatter.value(from: expenseInput, allowsNegative: false)
     }
 
     private var availableFromSubcategory: Double {
@@ -242,77 +234,13 @@ struct ExpenseSheetView<ManagementDestination: View>: View {
     }
 
     private var customKeyboard: some View {
-        VStack(spacing: 7) {
-            ForEach(keypadRows.indices, id: \.self) { rowIndex in
-                HStack(spacing: 7) {
-                    ForEach(Array(keypadRows[rowIndex].enumerated()), id: \.offset) { _, key in
-                        keypadButton(key)
-                    }
-                }
-            }
-
-            HStack(spacing: 7) {
-                Button {
-                    expenseInput = ""
-                } label: {
-                    Text("Очистить")
-                        .font(.caption.weight(.semibold))
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, minHeight: 52)
-                .background(AppTheme.cardBackground)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 14)
-                        .stroke(Color.secondary.opacity(0.28), lineWidth: 1)
-                )
-                .clipShape(RoundedRectangle(cornerRadius: 14))
-                .disabled(expenseInput.isEmpty)
-
-                Button {
-                    submitPayment()
-                } label: {
-                    Text(canPay ? (isManualOnly ? "Продолжить" : "Оплатить") : "Оплата недоступна")
-                        .font(.subheadline.weight(.semibold))
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(.white)
-                .frame(maxWidth: .infinity, minHeight: 52)
-                .background(canPay ? AppTheme.accent : Color.secondary.opacity(0.32))
-                .clipShape(RoundedRectangle(cornerRadius: 14))
-                .disabled(!canPay)
-            }
-        }
-    }
-
-    private func keypadButton(_ key: ExpenseKeypadKey) -> some View {
-        Button {
-            handleKeypadTap(key)
-        } label: {
-            Group {
-                switch key {
-                case .digit(let value):
-                    Text(value)
-                case .decimal:
-                    Text(",")
-                case .backspace:
-                    Image(systemName: "delete.left")
-                }
-            }
-            .font(.system(size: key.isPrimaryInput ? 35 : 25, weight: .regular, design: .rounded))
-            .monospacedDigit()
-            .frame(maxWidth: .infinity, minHeight: 53)
-            .foregroundStyle(Color.primary)
-            .background(AppTheme.cardBackground)
-            .overlay(
-                RoundedRectangle(cornerRadius: 12)
-                    .stroke(Color.secondary.opacity(0.28), lineWidth: 1)
-            )
-            .clipShape(RoundedRectangle(cornerRadius: 12))
-        }
-        .buttonStyle(.plain)
+        AmountKeypadView(
+            amountInput: $expenseInput,
+            canSubmit: canPay,
+            submitTitle: isManualOnly ? "Продолжить" : "Оплатить",
+            disabledSubmitTitle: "Оплата недоступна",
+            onSubmit: submitPayment
+        )
     }
 
     private var fundingBreakdownArea: some View {
@@ -477,67 +405,10 @@ struct ExpenseSheetView<ManagementDestination: View>: View {
         AppCurrencyFormatter.string(value, currencyCode: currencyCode)
     }
 
-    private func handleKeypadTap(_ key: ExpenseKeypadKey) {
-        switch key {
-        case .digit(let value):
-            appendAmountText(value)
-        case .decimal:
-            appendDecimalSeparator()
-        case .backspace:
-            removeLastAmountCharacter()
-        }
-    }
-
-    private func appendAmountText(_ value: String) {
-        expenseInput = sanitizedAmountInput(expenseInput + value)
-    }
-
-    private func appendDecimalSeparator() {
-        guard !expenseInput.contains(",") && !expenseInput.contains(".") else { return }
-        expenseInput = expenseInput.isEmpty ? "0," : "\(expenseInput),"
-    }
-
     private func removeLastAmountCharacter() {
         guard !expenseInput.isEmpty else { return }
         expenseInput.removeLast()
-        expenseInput = sanitizedAmountInput(expenseInput)
-    }
-
-    private func sanitizedAmountInput(_ input: String) -> String {
-        var result = ""
-        var hasSeparator = false
-        var fractionCount = 0
-
-        for character in input {
-            if character.isNumber {
-                if hasSeparator {
-                    guard fractionCount < 2 else { continue }
-                    fractionCount += 1
-                }
-                result.append(character)
-            } else if character == "," || character == "." {
-                guard !hasSeparator else { continue }
-                hasSeparator = true
-                if result.isEmpty {
-                    result = "0"
-                }
-                result.append(",")
-            }
-        }
-
-        let parts = result.split(separator: ",", omittingEmptySubsequences: false)
-        guard let integerPart = parts.first else { return "" }
-
-        var normalizedInteger = String(integerPart)
-        while normalizedInteger.count > 1 && normalizedInteger.first == "0" {
-            normalizedInteger.removeFirst()
-        }
-
-        guard parts.count > 1 else {
-            return normalizedInteger == "0" ? "0" : normalizedInteger
-        }
-
-        return "\(normalizedInteger),\(parts[1])"
+        expenseInput = CurrencyInputFormatter.sanitized(expenseInput)
     }
 }
 
@@ -618,21 +489,6 @@ private struct CurrencyConversionSheetView: View {
                     Button("Отмена", action: onCancel)
                 }
             }
-        }
-    }
-}
-
-private enum ExpenseKeypadKey: Hashable {
-    case digit(String)
-    case decimal
-    case backspace
-
-    var isPrimaryInput: Bool {
-        switch self {
-        case .digit, .decimal:
-            return true
-        case .backspace:
-            return false
         }
     }
 }

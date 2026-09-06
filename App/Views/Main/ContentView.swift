@@ -29,8 +29,7 @@ struct ContentView: View {
     @State private var expandedCategoryIDs: Set<UUID> = []
     @State private var dashboardDisplayMode: DashboardDisplayMode = .categories
     @State private var didInitializeCategoryExpansion = false
-    @AppStorage("has_completed_start_onboarding_v2") private var hasCompletedStartOnboarding = false
-    @State private var isIncomeFieldFocused = false
+    @AppStorage("has_completed_start_onboarding_family_profile_v3") private var hasCompletedStartOnboarding = false
 
     var body: some View {
         NavigationStack {
@@ -275,8 +274,25 @@ struct ContentView: View {
                 BudgetHistoryView(budgetViewModel: budgetViewModel)
             }
         }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if isIncomeInputVisible {
+                AmountKeypadView(
+                    amountInput: $incomeInput,
+                    canSubmit: hasIncomeDigits,
+                    submitTitle: "Внести доход",
+                    disabledSubmitTitle: "Введите сумму",
+                    onSubmit: submitIncome
+                )
+                .padding(.horizontal, 16)
+                .padding(.top, 10)
+                .padding(.bottom, 12)
+                .background(AppTheme.appBackground)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(.easeInOut(duration: 0.24), value: isIncomeInputVisible)
         .fullScreenCover(isPresented: $isShowingInitialSetup) {
-            StartBudgetModeSelectionView { configuration in
+            StartOnboardingFlowView { configuration in
                 budgetViewModel.applyStartOnboardingConfiguration(configuration)
                 hasCompletedStartOnboarding = true
                 isShowingInitialSetup = false
@@ -329,12 +345,7 @@ struct ContentView: View {
             .buttonStyle(.plain)
             .accessibilityLabel(isIncomeInputVisible ? "Скрыть ввод дохода" : "Показать ввод дохода")
             if isIncomeInputVisible {
-                CurrencyInput(
-                    text: $incomeInput,
-                    placeholder: "Введите доход",
-                    currencyCode: budgetViewModel.settings.currencyCode,
-                    externalFocus: $isIncomeFieldFocused
-                )
+                incomeAmountDisplay
                     .frame(maxWidth: .infinity)
                     .transition(.move(edge: .trailing).combined(with: .opacity))
             } else {
@@ -385,6 +396,35 @@ struct ContentView: View {
         isIncomeInputVisible && hasIncomeDigits
     }
 
+    private var incomeAmountDisplay: some View {
+        HStack(spacing: 8) {
+            Text(incomeInput.isEmpty ? "Введите доход" : incomeInput)
+                .font(.body.weight(.medium))
+                .foregroundStyle(
+                    incomeInput.isEmpty ? AppTheme.secondaryText : AppTheme.primaryText
+                )
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.65)
+
+            Spacer(minLength: 4)
+
+            Text(AppCurrencyFormatter.symbol(for: budgetViewModel.settings.currencyCode))
+                .foregroundStyle(AppTheme.secondaryText)
+        }
+        .padding(.horizontal, 14)
+        .frame(minHeight: 50)
+        .background(AppTheme.cardBackground)
+        .overlay {
+            RoundedRectangle(cornerRadius: 12)
+                .stroke(AppTheme.accent, lineWidth: 1.5)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Сумма дохода")
+        .accessibilityValue(incomeInput.isEmpty ? "Не введена" : incomeInput)
+    }
+
     private var hasIncomeDigits: Bool {
         CurrencyInputFormatter.value(from: incomeInput, allowsNegative: false) > 0
     }
@@ -427,9 +467,6 @@ struct ContentView: View {
             isIncomeInputVisible = true
         }
 
-        DispatchQueue.main.async {
-            isIncomeFieldFocused = true
-        }
     }
 
     private func initializeCategoryExpansionIfNeeded() {
@@ -455,7 +492,6 @@ struct ContentView: View {
     }
 
     private func collapseIncomeInput() {
-        isIncomeFieldFocused = false
         withAnimation(.easeInOut(duration: 0.22)) {
             isIncomeInputVisible = false
             incomeInput = ""
@@ -463,7 +499,6 @@ struct ContentView: View {
     }
 
     private func toggleSideMenu() {
-        isIncomeFieldFocused = false
         withAnimation(.easeInOut(duration: 0.22)) {
             isSideMenuOpen.toggle()
         }

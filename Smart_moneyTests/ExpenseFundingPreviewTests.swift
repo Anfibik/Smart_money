@@ -79,7 +79,7 @@ final class ExpenseFundingPreviewTests: XCTestCase {
         XCTAssertEqual(updated.minLimit, 100)
     }
 
-    func testPermanentSystemCardRequirementCannotBeDisabledByUpdate() throws {
+    func testHousingCardDoesNotRequireCardLevelMinimum() throws {
         let housingID = UUID()
         let housing = Smart_money.Subcategory(
             id: housingID,
@@ -106,7 +106,7 @@ final class ExpenseFundingPreviewTests: XCTestCase {
         )
 
         let updated = try allocation(in: viewModel, subcategoryID: housingID)
-        XCTAssertTrue(updated.requiresMinimumAmount)
+        XCTAssertFalse(updated.requiresMinimumAmount)
     }
 
     func testPreviewUsesActualSelectedCardRemainder() throws {
@@ -154,6 +154,7 @@ final class ExpenseFundingPreviewTests: XCTestCase {
                     minLimit: 500
                 )
             ],
+            categoryType: .savings,
             categoryPercentage: 80
         )
         let donorBefore = try allocation(in: viewModel, subcategoryID: donorID)
@@ -161,7 +162,7 @@ final class ExpenseFundingPreviewTests: XCTestCase {
         let categoryCountBefore = viewModel.settings.categories[0].subcategories.count
 
         let result = viewModel.addCustomSubcategoryWithManualForcedCoverage(
-            categoryType: .essentials,
+            categoryType: .savings,
             name: "New card",
             iconName: "creditcard.fill",
             percentage: 20,
@@ -200,11 +201,12 @@ final class ExpenseFundingPreviewTests: XCTestCase {
                     minLimit: 500
                 )
             ],
+            categoryType: .savings,
             categoryPercentage: 80
         )
 
         let result = viewModel.addCustomSubcategoryWithManualForcedCoverage(
-            categoryType: .essentials,
+            categoryType: .savings,
             name: "New card",
             iconName: "creditcard.fill",
             percentage: 20,
@@ -239,6 +241,7 @@ final class ExpenseFundingPreviewTests: XCTestCase {
 
     private func makeViewModel(
         subcategories: [Smart_money.Subcategory],
+        categoryType: Smart_money.ExpenseCategoryType = .essentials,
         categoryPercentage: Double = 100,
         income: Double = 1_000
     ) -> Smart_money.BudgetViewModel {
@@ -256,7 +259,7 @@ final class ExpenseFundingPreviewTests: XCTestCase {
             fileName: "history.json"
         )
         let category = Smart_money.ExpenseCategory(
-            type: .essentials,
+            type: categoryType,
             percentage: categoryPercentage,
             subcategories: subcategories
         )

@@ -509,10 +509,17 @@ struct CategoryAccordionView: View {
                 )
 
                 if !isStatisticsMode && isCategoryExpanded {
+                    let hasHiddenFixedCards = category.type == .essentials
+                        && category.subcategoryAllocations.contains { !$0.isVisible }
                     CategoryExpandedContentView(
                         category: category,
                         currencyCode: currencyCode,
-                        canAddSubcategory: category.budgetBehavior == .sharedPool || maxAllowedPercentForAdd(categoryType: category.type) > 0,
+                        showsAddSubcategoryButton: category.type.allowsUserCreatedCards
+                            || hasHiddenFixedCards,
+                        canAddSubcategory: hasHiddenFixedCards
+                            || (category.type.allowsUserCreatedCards
+                                && (category.budgetBehavior == .sharedPool
+                                    || maxAllowedPercentForAdd(categoryType: category.type) > 0)),
                         onSubcategoryTap: { subcategory in
                             guard !suppressTapAfterLongPress else { return }
                             openExpenseSheet(for: category.type, subcategory: subcategory)
@@ -601,9 +608,6 @@ struct CategoryAccordionView: View {
         }
         let normalizedName = editNameInput.trimmingCharacters(in: .whitespacesAndNewlines)
         if target.isSharedExpenseTracker { return !normalizedName.isEmpty }
-        if target.isSharedReservedCard {
-            return !normalizedName.isEmpty && nonNegativeValue(from: editMinAmountInput) > 0
-        }
         let normalizedPercent = nonNegativeValue(from: editPercentInput)
         let normalizedMinAmount = nonNegativeValue(from: editMinAmountInput)
         let availableForCard = maxAllowedPercentForEdit(target: target)
@@ -624,6 +628,7 @@ struct CategoryAccordionView: View {
                 .first(where: { $0.type == categoryType })?
                 .budgetBehavior ?? .allocatedToCards,
             moneyBehavior: subcategory.moneyBehavior,
+            systemKey: subcategory.systemKey,
             editTarget: editTarget
         )
         expenseInput = ""
@@ -801,12 +806,11 @@ struct CategoryAccordionView: View {
         }
 
         let name = editNameInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        if target.isSharedExpenseTracker || target.isSharedReservedCard {
+        if target.isSharedExpenseTracker {
             guard canSaveEditedSubcategory(target: target) else { return }
             onUpdateSubcategory(
                 target.categoryType, target.subcategoryID, name, editIconName, 0,
-                target.isSharedReservedCard ? nonNegativeValue(from: editMinAmountInput) : 0,
-                0, .low, target.isSharedReservedCard
+                0, 0, .low, false
             )
             if closesStandaloneSheet { editSubcategoryTarget = nil }
             return
@@ -961,10 +965,8 @@ struct CategoryAccordionView: View {
                 .remainingAmount ?? 0
         }
 
-        let reservedAmount = target.moneyBehavior == .reservedExpense
-            ? category.subcategoryAllocations
-                .first(where: { $0.id == target.subcategoryID })?
-                .remainingAmount ?? 0
+        let reservedAmount = category.reserveSystemKey == target.systemKey
+            ? category.reservedAmount
             : 0
         return category.availableAmount + reservedAmount
     }
@@ -1001,6 +1003,7 @@ struct ExpenseTarget: Identifiable {
     let currencyCode: String
     let budgetBehavior: CategoryBudgetBehavior
     let moneyBehavior: CardMoneyBehavior
+    let systemKey: SystemSubcategoryKey?
     let editTarget: EditSubcategoryTarget
 
     var isManualOnly: Bool {
@@ -1009,7 +1012,7 @@ struct ExpenseTarget: Identifiable {
 
     var usesSharedCategoryBudget: Bool {
         budgetBehavior == .sharedPool
-            && (moneyBehavior == .expenseTracker || moneyBehavior == .reservedExpense)
+            && moneyBehavior == .expenseTracker
     }
 
     var id: UUID { subcategoryID }
@@ -1023,6 +1026,10 @@ struct AddSubcategoryTarget: Identifiable {
 
     var usesSharedCategoryBudget: Bool {
         budgetBehavior == .sharedPool
+    }
+
+    var allowsCustomCardCreation: Bool {
+        type.allowsUserCreatedCards
     }
 }
 
@@ -1047,8 +1054,8 @@ struct EditSubcategoryTarget: Identifiable {
         budgetBehavior == .sharedPool && moneyBehavior == .expenseTracker
     }
 
-    var isSharedReservedCard: Bool {
-        budgetBehavior == .sharedPool && moneyBehavior == .reservedExpense
+    var hidesInsteadOfDeletes: Bool {
+        categoryType == .essentials && isSystem && !isRequired
     }
 
     var id: UUID { subcategoryID }

@@ -5,37 +5,6 @@ final class BudgetAllocationEngine {
     private let mediumPriorityRaw = 2
     private let highPriorityRaw = 3
 
-    /// Один расчёт для предпросмотра и запуска: капитал не становится новым доходом.
-    func applyOnboardingCapital(
-        settings: BudgetSettings,
-        policy: FreeCapitalCoveragePolicy,
-        categoryTargetBaselineByID: inout [UUID: Double],
-        categoryPoolAvailableByID: inout [UUID: Double],
-        allocatedBySubcategoryID: inout [UUID: Double],
-        bankBalance: inout Double,
-        lastIncomeToBankByCategoryID: inout [UUID: Double],
-        lastBankAutoDistributedBySubcategoryID: inout [UUID: Double]
-    ) {
-        if settings.budgetMode == .classic {
-            coverOnboardingDeficitsFromBank(
-                settings: settings, policy: policy,
-                allocatedBySubcategoryID: &allocatedBySubcategoryID,
-                bankBalance: &bankBalance,
-                distributedBySubcategoryID: &lastBankAutoDistributedBySubcategoryID
-            )
-            return
-        }
-
-        if policy.coversEmergencyFund {
-            coverOnboardingDeficitsFromBank(
-                settings: settings, policy: .emergencyFundOnly,
-                allocatedBySubcategoryID: &allocatedBySubcategoryID,
-                bankBalance: &bankBalance,
-                distributedBySubcategoryID: &lastBankAutoDistributedBySubcategoryID
-            )
-        }
-    }
-
     func applyIncomeDelta(
         _ deltaIncome: Double,
         settings: BudgetSettings,
@@ -46,11 +15,13 @@ final class BudgetAllocationEngine {
         lastBankAutoDistributedBySubcategoryID: inout [UUID: Double]
     ) {
         var unusedCategoryPoolAvailableByID: [UUID: Double] = [:]
+        var unusedCategoryReserveAvailableByID: [UUID: Double] = [:]
         applyIncomeDelta(
             deltaIncome,
             settings: settings,
             categoryTargetBaselineByID: &categoryTargetBaselineByID,
             categoryPoolAvailableByID: &unusedCategoryPoolAvailableByID,
+            categoryReserveAvailableByID: &unusedCategoryReserveAvailableByID,
             allocatedBySubcategoryID: &allocatedBySubcategoryID,
             bankBalance: &bankBalance,
             lastIncomeToBankByCategoryID: &lastIncomeToBankByCategoryID,
@@ -63,6 +34,7 @@ final class BudgetAllocationEngine {
         settings: BudgetSettings,
         categoryTargetBaselineByID: inout [UUID: Double],
         categoryPoolAvailableByID: inout [UUID: Double],
+        categoryReserveAvailableByID: inout [UUID: Double],
         allocatedBySubcategoryID: inout [UUID: Double],
         bankBalance: inout Double,
         lastIncomeToBankByCategoryID: inout [UUID: Double],
@@ -90,16 +62,13 @@ final class BudgetAllocationEngine {
             var categoryRemainder = categoryDelta
 
             if category.budgetBehavior == .sharedPool {
-                let reserveNeeds = minimumDeficitNeeds(
-                    for: category,
-                    allocatedBySubcategoryID: allocatedBySubcategoryID
-                )
-                distributeIncomeAcrossMinimums(
-                    amount: &categoryRemainder,
-                    categoryType: category.type,
-                    needs: reserveNeeds,
-                    allocatedBySubcategoryID: &allocatedBySubcategoryID
-                )
+                if let reserve = category.reserve {
+                    let currentReserve = categoryReserveAvailableByID[category.id, default: 0]
+                    let missingReserve = max(0, reserve.targetAmount - currentReserve)
+                    let reservedContribution = min(categoryRemainder, missingReserve)
+                    categoryReserveAvailableByID[category.id] = currentReserve + reservedContribution
+                    categoryRemainder -= reservedContribution
+                }
                 categoryPoolAvailableByID[category.id, default: 0] += categoryRemainder
                 lastIncomeToBankByCategoryID[category.id] = 0
                 continue
@@ -202,12 +171,12 @@ final class BudgetAllocationEngine {
         bankBalance = max(0, remainingBankAmount)
     }
 
-    func coverOnboardingDeficitsFromBank(
+    func applyOnboardingCapital(
         settings: BudgetSettings,
         policy: FreeCapitalCoveragePolicy,
         allocatedBySubcategoryID: inout [UUID: Double],
         bankBalance: inout Double,
-        distributedBySubcategoryID: inout [UUID: Double]
+        lastBankAutoDistributedBySubcategoryID: inout [UUID: Double]
     ) {
         guard policy.isEnabled, bankBalance > 0.0001 else { return }
 
@@ -217,77 +186,20 @@ final class BudgetAllocationEngine {
             coveredAmounts[subcategoryID, default: 0] += amount
         }
 
-        if policy.coversCardDeficits {
-            let essentialsNeeds = settings.categories
-                .filter { $0.type == .essentials }
-                .flatMap {
-                    minimumDeficitNeeds(
-                        for: $0,
-                        allocatedBySubcategoryID: allocatedBySubcategoryID
-                    )
-                }
-            distributeAmount(
-                amount: &remainingBankAmount,
-                across: essentialsNeeds,
-                allocatedBySubcategoryID: &allocatedBySubcategoryID,
-                onAllocate: onAllocate
-            )
-
-            let debtNeeds = prioritizedSystemNeeds(
-                systemKey: .debt,
-                settings: settings,
-                allocatedBySubcategoryID: allocatedBySubcategoryID
-            )
-            distributeAmount(
-                amount: &remainingBankAmount,
-                across: debtNeeds,
-                allocatedBySubcategoryID: &allocatedBySubcategoryID,
-                onAllocate: onAllocate
-            )
-        }
-
-        if policy.coversEmergencyFund {
-            let emergencyNeeds = prioritizedSystemNeeds(
-                systemKey: .emergencyFund,
-                settings: settings,
-                allocatedBySubcategoryID: allocatedBySubcategoryID
-            )
-            distributeAmount(
-                amount: &remainingBankAmount,
-                across: emergencyNeeds,
-                allocatedBySubcategoryID: &allocatedBySubcategoryID,
-                onAllocate: onAllocate
-            )
-        }
-
-        if policy.coversCardDeficits {
-            let excludedIDs = Set(
-                settings.categories.flatMap { category in
-                    category.subcategories.compactMap { subcategory -> UUID? in
-                        if category.type == .essentials
-                            || subcategory.systemKey == .debt
-                            || subcategory.systemKey == .emergencyFund {
-                            return subcategory.id
-                        }
-                        return nil
-                    }
-                }
-            )
-            let remainingNeeds = minimumDeficitNeeds(
-                settings: settings,
-                allocatedBySubcategoryID: allocatedBySubcategoryID
-            )
-            .filter { !excludedIDs.contains($0.subcategoryID) }
-            distributeAmount(
-                amount: &remainingBankAmount,
-                across: remainingNeeds,
-                allocatedBySubcategoryID: &allocatedBySubcategoryID,
-                onAllocate: onAllocate
-            )
-        }
+        let emergencyNeeds = prioritizedSystemNeeds(
+            systemKey: .emergencyFund,
+            settings: settings,
+            allocatedBySubcategoryID: allocatedBySubcategoryID
+        )
+        distributeAmount(
+            amount: &remainingBankAmount,
+            across: emergencyNeeds,
+            allocatedBySubcategoryID: &allocatedBySubcategoryID,
+            onAllocate: onAllocate
+        )
 
         for (subcategoryID, amount) in coveredAmounts {
-            distributedBySubcategoryID[subcategoryID, default: 0] += amount
+            lastBankAutoDistributedBySubcategoryID[subcategoryID, default: 0] += amount
         }
         bankBalance = max(0, remainingBankAmount)
     }

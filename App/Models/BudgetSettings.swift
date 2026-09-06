@@ -1,11 +1,5 @@
 import Foundation
 
-/// Режим, выбранный по умолчанию на экране подтверждения новой установки.
-/// После завершения онбординга выбранное значение хранится в `BudgetSettings`.
-enum DeveloperBudgetConfiguration {
-    static let onboardingMode: AppBudgetMode = .categoryPool
-}
-
 struct RecommendedCardTemplate: Codable, Hashable, Identifiable {
     let systemKey: SystemSubcategoryKey
     let categoryType: ExpenseCategoryType
@@ -67,10 +61,8 @@ struct RecommendedCardTemplate: Codable, Hashable, Identifiable {
         )
     }
 
-    static let standard: [RecommendedCardTemplate] = standard(for: .classic)
-
-    static func standard(for budgetMode: AppBudgetMode) -> [RecommendedCardTemplate] {
-        SystemCardCatalog.standard.recommendedDefinitions(for: budgetMode).map {
+    static var standard: [RecommendedCardTemplate] {
+        SystemCardCatalog.standard.recommendedDefinitions.map {
             RecommendedCardTemplate(
                 systemKey: $0.systemKey,
                 categoryType: $0.categoryType,
@@ -83,7 +75,6 @@ struct RecommendedCardTemplate: Codable, Hashable, Identifiable {
                 priority: $0.defaultPriority.rawValue,
                 fundingMode: $0.fundingMode,
                 moneyBehavior: $0.categoryType.defaultCardMoneyBehavior(
-                    for: budgetMode,
                     systemKey: $0.systemKey
                 ),
                 balanceCurrencyCode: $0.systemKey == .currency ? ForeignCurrencyType.usd.rawValue : nil
@@ -93,26 +84,22 @@ struct RecommendedCardTemplate: Codable, Hashable, Identifiable {
 }
 
 struct BudgetSettings: Codable, Hashable {
-    let budgetMode: AppBudgetMode
     var categories: [ExpenseCategory]
     var currencyCode: String
     var recommendationTemplates: [RecommendedCardTemplate]
 
     init(
-        budgetMode: AppBudgetMode = .classic,
         categories: [ExpenseCategory]? = nil,
         currencyCode: String = "UAH",
         recommendationTemplates: [RecommendedCardTemplate]? = nil
     ) {
-        self.budgetMode = budgetMode
-        self.categories = categories ?? Self.defaultCategories(for: budgetMode)
+        self.categories = categories ?? Self.defaultCategories
         self.currencyCode = currencyCode
         self.recommendationTemplates = recommendationTemplates
-            ?? RecommendedCardTemplate.standard(for: budgetMode)
+            ?? RecommendedCardTemplate.standard
     }
 
     enum CodingKeys: String, CodingKey {
-        case budgetMode
         case categories
         case currencyCode
         case recommendationTemplates
@@ -120,22 +107,19 @@ struct BudgetSettings: Codable, Hashable {
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        budgetMode = try container.decodeIfPresent(AppBudgetMode.self, forKey: .budgetMode)
-            ?? .classic
         categories = try container.decodeIfPresent([ExpenseCategory].self, forKey: .categories)
-            ?? Self.defaultCategories(for: budgetMode)
+            ?? Self.defaultCategories
         currencyCode = try container.decodeIfPresent(String.self, forKey: .currencyCode) ?? "UAH"
         let decodedTemplates = try container.decodeIfPresent(
             [RecommendedCardTemplate].self,
             forKey: .recommendationTemplates
         )
         recommendationTemplates = decodedTemplates
-            ?? Self.migratedRecommendationTemplates(from: categories, budgetMode: budgetMode)
+            ?? Self.migratedRecommendationTemplates(from: categories)
     }
 
     private static func migratedRecommendationTemplates(
-        from categories: [ExpenseCategory],
-        budgetMode: AppBudgetMode
+        from categories: [ExpenseCategory]
     ) -> [RecommendedCardTemplate] {
         let activeRecommendations = categories
             .flatMap(\.subcategories)
@@ -147,7 +131,7 @@ struct BudgetSettings: Codable, Hashable {
                 result[key] = subcategory
             }
 
-        return RecommendedCardTemplate.standard(for: budgetMode).map { template in
+        return RecommendedCardTemplate.standard.map { template in
             guard let active = activeRecommendations[template.systemKey] else {
                 return template
             }
@@ -176,39 +160,38 @@ struct BudgetSettings: Codable, Hashable {
         abs(categoriesTotalPercentage - 100) < 0.0001
     }
 
-    static let defaultCategories: [ExpenseCategory] = defaultCategories(for: .classic)
-
-    static func defaultCategories(for budgetMode: AppBudgetMode) -> [ExpenseCategory] {
+    static var defaultCategories: [ExpenseCategory] {
         [
             ExpenseCategory(
                 type: .essentials,
                 percentage: 60,
-                budgetBehavior: ExpenseCategoryType.essentials.budgetBehavior(for: budgetMode),
+                budgetBehavior: ExpenseCategoryType.essentials.budgetBehavior,
                 subcategories: [
-                    defaultSystemCard(.housing, budgetMode: budgetMode),
-                    defaultSystemCard(.food, budgetMode: budgetMode),
-                    defaultSystemCard(.health, budgetMode: budgetMode),
-                    defaultSystemCard(.hygiene, budgetMode: budgetMode),
-                    defaultSystemCard(.transport, budgetMode: budgetMode, iconName: "tram.fill")
+                    defaultSystemCard(.housing),
+                    defaultSystemCard(.food),
+                    defaultSystemCard(.health),
+                    defaultSystemCard(.hygiene),
+                    defaultSystemCard(.transport, iconName: "tram.fill"),
+                    defaultSystemCard(.household),
+                    defaultSystemCard(.children, isVisible: false),
+                    defaultSystemCard(.animals, isVisible: false),
+                    defaultSystemCard(.communications)
                 ]
             ),
 
             ExpenseCategory(
                 type: .wants,
                 percentage: 15,
-                budgetBehavior: ExpenseCategoryType.wants.budgetBehavior(for: budgetMode),
-                subcategories: [
-                    defaultSystemCard(.shopping, budgetMode: budgetMode),
-                    defaultSystemCard(.entertainment, budgetMode: budgetMode)
-                ]
+                budgetBehavior: ExpenseCategoryType.wants.budgetBehavior,
+                subcategories: []
             ),
 
             ExpenseCategory(
                 type: .savings,
                 percentage: 25,
-                budgetBehavior: ExpenseCategoryType.savings.budgetBehavior(for: budgetMode),
+                budgetBehavior: ExpenseCategoryType.savings.budgetBehavior,
                 subcategories: [
-                    defaultSystemCard(.emergencyFund, budgetMode: budgetMode)
+                    defaultSystemCard(.emergencyFund)
                 ]
             )
         ]
@@ -216,20 +199,22 @@ struct BudgetSettings: Codable, Hashable {
 
     private static func defaultSystemCard(
         _ systemKey: SystemSubcategoryKey,
-        budgetMode: AppBudgetMode,
-        iconName: String? = nil
+        iconName: String? = nil,
+        isVisible: Bool = true
     ) -> Subcategory {
         let definition = SystemCardCatalog.standard.definition(for: systemKey)
         return Subcategory(
-            name: definition.name,
+            name: systemKey == .housing
+                ? "Проживание"
+                : (systemKey == .children ? "Семья" : definition.name),
             isSystem: true,
+            isVisible: isVisible,
             systemKey: systemKey,
             iconName: iconName ?? definition.iconName,
             percentage: definition.defaultPercentage,
             minLimit: definition.defaultMinLimit > 0 ? definition.defaultMinLimit : nil,
             priority: definition.defaultPriority.rawValue,
             moneyBehavior: definition.categoryType.defaultCardMoneyBehavior(
-                for: budgetMode,
                 systemKey: systemKey
             )
         )

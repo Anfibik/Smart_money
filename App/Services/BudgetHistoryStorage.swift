@@ -26,7 +26,7 @@ final class BudgetHistoryStorage {
     init(
         fileManager: FileManager = .default,
         directoryURL: URL? = nil,
-        fileName: String = "budget_history_v1.json",
+        fileName: String = "budget_history_family_profile_v3.json",
         backupFileName: String? = nil,
         writeQueue: DispatchQueue = DispatchQueue(label: "smart-money.history-write", qos: .utility)
     ) {

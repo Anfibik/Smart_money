@@ -3,6 +3,7 @@ import SwiftUI
 struct CategoryExpandedContentView: View {
     let category: CategoryAllocation
     let currencyCode: String
+    let showsAddSubcategoryButton: Bool
     let canAddSubcategory: Bool
     let onSubcategoryTap: (SubcategoryAllocation) -> Void
     let onSubcategoryLongPress: (SubcategoryAllocation) -> Void
@@ -15,7 +16,7 @@ struct CategoryExpandedContentView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             LazyVGrid(columns: gridColumns, spacing: 8) {
-                ForEach(category.subcategoryAllocations) { subcategory in
+                ForEach(category.subcategoryAllocations.filter(\.isVisible)) { subcategory in
                     SubcategoryCardView(
                         subcategory: subcategory,
                         isDetailSideVisible: isDetailModeVisible,
@@ -26,18 +27,20 @@ struct CategoryExpandedContentView: View {
                     )
                 }
 
-                Button(action: onAddTap) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 10)
-                            .fill(canAddSubcategory ? AppTheme.cardBackground : AppTheme.disabledCardBackground)
-                        Image(systemName: "plus")
-                            .font(.title2.weight(.semibold))
-                            .foregroundStyle(canAddSubcategory ? AppTheme.accent : .secondary)
+                if showsAddSubcategoryButton {
+                    Button(action: onAddTap) {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 10)
+                                .fill(canAddSubcategory ? AppTheme.cardBackground : AppTheme.disabledCardBackground)
+                            Image(systemName: "plus")
+                                .font(.title2.weight(.semibold))
+                                .foregroundStyle(canAddSubcategory ? AppTheme.accent : .secondary)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 96, maxHeight: 96)
                     }
-                    .frame(maxWidth: .infinity, minHeight: 96, maxHeight: 96)
+                    .buttonStyle(.plain)
+                    .disabled(!canAddSubcategory)
                 }
-                .buttonStyle(.plain)
-                .disabled(!canAddSubcategory)
             }
         }
         .padding(.horizontal, 10)

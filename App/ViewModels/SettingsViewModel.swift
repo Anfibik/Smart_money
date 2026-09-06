@@ -15,7 +15,6 @@ final class SettingsViewModel: ObservableObject {
     }
 
     func updateAllSettings(_ newSettings: BudgetSettings) {
-        guard newSettings.budgetMode == settings.budgetMode else { return }
         settings = newSettings
     }
 
@@ -49,11 +48,6 @@ final class SettingsViewModel: ObservableObject {
 
         let behavior = settings.categories[categoryIndex].subcategories[subIndex].moneyBehavior
         guard behavior != .expenseTracker else { return }
-        if behavior == .reservedExpense {
-            guard let minLimit, minLimit > 0 else { return }
-            settings.categories[categoryIndex].subcategories[subIndex].minLimit = minLimit
-            return
-        }
         let minValue = minLimit.map { max(0, $0) }
         let maxValue = maxLimit.map { max(0, $0) }
 
@@ -98,7 +92,7 @@ final class SettingsViewModel: ObservableObject {
             minLimit: minLimit.map { max(0, $0) },
             maxLimit: maxLimit.map { max(0, $0) },
             priority: max(1, priority),
-            moneyBehavior: categoryType.defaultCardMoneyBehavior(for: settings.budgetMode)
+            moneyBehavior: categoryType.defaultCardMoneyBehavior()
         )
 
         settings.categories[categoryIndex].subcategories.append(newSubcategory)

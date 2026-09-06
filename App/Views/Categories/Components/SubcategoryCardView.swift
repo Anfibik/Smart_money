@@ -91,8 +91,6 @@ struct SubcategoryCardView: View {
             switch subcategory.moneyBehavior {
             case .expenseTracker:
                 trackerDetailSide
-            case .reservedExpense:
-                reserveDetailSide
             case .allocatedExpense, .financeAccount:
                 allocatedDetailSide
             }
@@ -179,30 +177,6 @@ struct SubcategoryCardView: View {
         }
     }
 
-    private var reserveDetailSide: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text("Резерв")
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(AppTheme.warning)
-
-            Text(currencyString(subcategory.remainingAmount))
-                .font(.caption.weight(.bold))
-                .foregroundStyle(AppTheme.warning)
-                .monospacedDigit()
-                .lineLimit(1)
-                .minimumScaleFactor(0.65)
-
-            detailMetricRow(
-                title: "-",
-                value: currencyString(subcategory.monthlyExpenseAmount),
-                symbolColor: AppTheme.negative,
-                valueColor: AppTheme.negative
-            )
-            dividerLine
-            minimumRow
-        }
-    }
-
     @ViewBuilder
     private var systemLockBadge: some View {
         if subcategory.isRequired {
@@ -264,8 +238,6 @@ struct SubcategoryCardView: View {
         switch subcategory.moneyBehavior {
         case .expenseTracker:
             return "ПОТРАЧЕНО"
-        case .reservedExpense:
-            return "РЕЗЕРВ"
         case .allocatedExpense, .financeAccount:
             return "ОСТАТОК"
         }
@@ -275,20 +247,16 @@ struct SubcategoryCardView: View {
         switch subcategory.moneyBehavior {
         case .expenseTracker:
             return subcategory.monthlyExpenseAmount
-        case .reservedExpense, .allocatedExpense, .financeAccount:
+        case .allocatedExpense, .financeAccount:
             return subcategory.remainingAmount
         }
     }
 
     private var roleColor: Color? {
-        switch subcategory.moneyBehavior {
-        case .expenseTracker:
-            return AppTheme.accent
-        case .reservedExpense:
+        if subcategory.systemKey == .housing {
             return AppTheme.warning
-        case .allocatedExpense, .financeAccount:
-            return nil
         }
+        return subcategory.moneyBehavior == .expenseTracker ? AppTheme.accent : nil
     }
 
     private var cardBackground: Color {
@@ -297,7 +265,7 @@ struct SubcategoryCardView: View {
     }
 
     private var minimumRow: some View {
-        Text("\(subcategory.moneyBehavior == .reservedExpense ? "резерв:" : "мин.:") \(formattedAmount(subcategory.minLimit ?? 0))")
+        Text("мин.: \(formattedAmount(subcategory.minLimit ?? 0))")
             .font(.caption2)
             .foregroundStyle(.secondary)
             .lineLimit(1)

@@ -5,6 +5,7 @@ struct SubcategoryAllocation: Identifiable, Hashable {
     let name: String
     let isSystem: Bool
     let isRequired: Bool
+    let isVisible: Bool
     let systemKey: SystemSubcategoryKey?
     let iconName: String
     let basePercentage: Double
@@ -37,6 +38,7 @@ struct CategoryAllocation: Identifiable, Hashable {
     let type: ExpenseCategoryType
     let percentage: Double
     let budgetBehavior: CategoryBudgetBehavior
+    let reserveSystemKey: SystemSubcategoryKey?
     let allocatedAmount: Double
     let availableAmount: Double
     let reservedAmount: Double

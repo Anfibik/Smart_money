@@ -67,6 +67,7 @@ enum SystemSubcategoryKey: String, Codable, CaseIterable, Hashable {
     case children
     case animals
     case transport
+    case communications
     case shopping
     case hobby
     case travel
@@ -88,7 +89,7 @@ enum SystemSubcategoryKey: String, Codable, CaseIterable, Hashable {
     /// и не может быть отключена пользователем.
     var requiresPermanentMinimumAmount: Bool {
         switch self {
-        case .housing, .food, .emergencyFund:
+        case .food, .emergencyFund:
             return true
         default:
             return false
@@ -113,6 +114,8 @@ enum SystemSubcategoryKey: String, Codable, CaseIterable, Hashable {
             return "Животные"
         case .transport:
             return "Транспорт"
+        case .communications:
+            return "Связь и интернет"
         case .shopping:
             return "Шопинг"
         case .hobby:
@@ -166,6 +169,8 @@ enum SystemSubcategoryKey: String, Codable, CaseIterable, Hashable {
             return "pawprint.fill"
         case .transport:
             return "car.fill"
+        case .communications:
+            return "wifi"
         case .shopping:
             return "cart.fill"
         case .hobby:
@@ -223,6 +228,8 @@ enum SystemSubcategoryKey: String, Codable, CaseIterable, Hashable {
             return .animals
         case "транспорт":
             return .transport
+        case "связь", "интернет", "связь и интернет":
+            return .communications
         case "шопинг":
             return .shopping
         case "хобби":
@@ -266,6 +273,7 @@ struct Subcategory: Identifiable, Codable, Hashable {
     var name: String
     var isSystem: Bool
     var isRequired: Bool
+    var isVisible: Bool
     var systemKey: SystemSubcategoryKey?
     var iconName: String
 
@@ -306,6 +314,7 @@ struct Subcategory: Identifiable, Codable, Hashable {
         name: String,
         isSystem: Bool = false,
         isRequired: Bool? = nil,
+        isVisible: Bool = true,
         systemKey: SystemSubcategoryKey? = nil,
         iconName: String = SubcategoryIconCatalog.fallbackSymbol,
         percentage: Double,
@@ -327,6 +336,7 @@ struct Subcategory: Identifiable, Codable, Hashable {
             isSystem: isSystem,
             systemKey: resolvedSystemKey
         )
+        self.isVisible = isVisible
         self.systemKey = resolvedSystemKey
         let normalizedIcon = SubcategoryIconCatalog.normalized(iconName)
         if normalizedIcon == SubcategoryIconCatalog.fallbackSymbol,
@@ -354,17 +364,14 @@ struct Subcategory: Identifiable, Codable, Hashable {
         normalizeBudgetParameters()
     }
 
-    /// У карточек учёта нет собственного бюджета. У жилья остаётся только
-    /// целевая сумма обязательного резерва, совместимая с существующим расчётом.
+    /// У карточек учёта нет собственного бюджета.
     mutating func normalizeBudgetParameters() {
-        guard moneyBehavior == .expenseTracker || moneyBehavior == .reservedExpense else { return }
+        guard moneyBehavior == .expenseTracker else { return }
         percentage = 0
         fixedMinimumPercentage = nil
         maxLimit = nil
-        if moneyBehavior == .expenseTracker {
-            minLimit = nil
-            requiresMinimumAmount = false
-        }
+        minLimit = nil
+        requiresMinimumAmount = false
     }
 
     var participatesInAutomaticAllocation: Bool {
@@ -376,6 +383,7 @@ struct Subcategory: Identifiable, Codable, Hashable {
         case name
         case isSystem
         case isRequired
+        case isVisible
         case systemKey
         case iconName
         case percentage
@@ -400,6 +408,7 @@ struct Subcategory: Identifiable, Codable, Hashable {
             ?? SystemSubcategoryKey.inferred(from: name, isSystem: isSystem)
         isRequired = try container.decodeIfPresent(Bool.self, forKey: .isRequired)
             ?? Self.defaultRequiredState(isSystem: isSystem, systemKey: systemKey)
+        isVisible = try container.decodeIfPresent(Bool.self, forKey: .isVisible) ?? true
         percentage = try container.decodeIfPresent(Double.self, forKey: .percentage) ?? 0
         fixedMinimumPercentage = try container.decodeIfPresent(Double.self, forKey: .fixedMinimumPercentage)
         minLimit = try container.decodeIfPresent(Double.self, forKey: .minLimit)
@@ -450,6 +459,7 @@ struct Subcategory: Identifiable, Codable, Hashable {
         try container.encode(name, forKey: .name)
         try container.encode(isSystem, forKey: .isSystem)
         try container.encode(isRequired, forKey: .isRequired)
+        try container.encode(isVisible, forKey: .isVisible)
         try container.encodeIfPresent(systemKey, forKey: .systemKey)
         try container.encode(iconName, forKey: .iconName)
         try container.encode(percentage, forKey: .percentage)
@@ -470,7 +480,11 @@ struct Subcategory: Identifiable, Codable, Hashable {
     ) -> Bool {
         guard isSystem else { return false }
         guard let systemKey else { return true }
-        return SystemCardCatalog.standard.definition(for: systemKey).availability != .recommended
+        let definition = SystemCardCatalog.standard.definition(for: systemKey)
+        if definition.categoryType == .essentials {
+            return systemKey == .housing || systemKey == .food
+        }
+        return definition.availability != .recommended
     }
 }
 

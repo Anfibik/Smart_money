@@ -1,7 +1,7 @@
 import XCTest
 final class BudgetAllocationEngineTests: XCTestCase {
     func testMinimumRequirementMigratesByPermanentSystemCardRule() throws {
-        for systemKey in [SystemSubcategoryKey.housing, .food, .emergencyFund] {
+        for systemKey in [SystemSubcategoryKey.food, .emergencyFund] {
             let json = """
             {"name":"Card","isSystem":true,"systemKey":"\(systemKey.rawValue)","percentage":25,"minLimit":100}
             """.data(using: .utf8)!
@@ -19,7 +19,7 @@ final class BudgetAllocationEngineTests: XCTestCase {
         XCTAssertEqual(wantsCard.minLimit, 100)
     }
 
-    func testPermanentMinimumRequirementCannotBeDisabledByInitializer() {
+    func testHousingCardHasNoPermanentMinimumRequirement() {
         let housing = Subcategory(
             name: "Жилье",
             isSystem: true,
@@ -35,7 +35,7 @@ final class BudgetAllocationEngineTests: XCTestCase {
             requiresMinimumAmount: false
         )
 
-        XCTAssertTrue(housing.requiresMinimumAmount)
+        XCTAssertFalse(housing.requiresMinimumAmount)
         XCTAssertFalse(custom.requiresMinimumAmount)
         XCTAssertEqual(custom.minLimit, 500)
     }
@@ -131,6 +131,8 @@ final class BudgetAllocationEngineTests: XCTestCase {
         XCTAssertEqual(
             Set(catalog.recommendedDefinitions.map(\.systemKey)),
             Set([
+                .shopping,
+                .entertainment,
                 .hobby,
                 .travel,
                 .restaurants,
@@ -234,12 +236,12 @@ final class BudgetAllocationEngineTests: XCTestCase {
         var disabledAllocations: [UUID: Double] = [:]
         var disabledBank: Double = 100
         var disabledDistribution: [UUID: Double] = [:]
-        engine.coverOnboardingDeficitsFromBank(
+        engine.applyOnboardingCapital(
             settings: settings,
             policy: .none,
             allocatedBySubcategoryID: &disabledAllocations,
             bankBalance: &disabledBank,
-            distributedBySubcategoryID: &disabledDistribution
+            lastBankAutoDistributedBySubcategoryID: &disabledDistribution
         )
 
         XCTAssertEqual(disabledAllocations[essential.id, default: 0], 0, accuracy: 0.0001)
@@ -249,57 +251,20 @@ final class BudgetAllocationEngineTests: XCTestCase {
         var emergencyOnlyAllocations: [UUID: Double] = [:]
         var emergencyOnlyBank: Double = 50
         var emergencyOnlyDistribution: [UUID: Double] = [:]
-        engine.coverOnboardingDeficitsFromBank(
+        engine.applyOnboardingCapital(
             settings: settings,
             policy: .emergencyFundOnly,
             allocatedBySubcategoryID: &emergencyOnlyAllocations,
             bankBalance: &emergencyOnlyBank,
-            distributedBySubcategoryID: &emergencyOnlyDistribution
+            lastBankAutoDistributedBySubcategoryID: &emergencyOnlyDistribution
         )
 
         XCTAssertEqual(emergencyOnlyAllocations[essential.id, default: 0], 0, accuracy: 0.0001)
         XCTAssertEqual(emergencyOnlyAllocations[emergency.id, default: 0], 50, accuracy: 0.0001)
 
-        var cardOnlyAllocations: [UUID: Double] = [:]
-        var cardOnlyBank: Double = 50
-        var cardOnlyDistribution: [UUID: Double] = [:]
-        engine.coverOnboardingDeficitsFromBank(
-            settings: settings,
-            policy: .cardDeficitsOnly,
-            allocatedBySubcategoryID: &cardOnlyAllocations,
-            bankBalance: &cardOnlyBank,
-            distributedBySubcategoryID: &cardOnlyDistribution
-        )
-
-        XCTAssertEqual(cardOnlyAllocations[essential.id, default: 0], 50, accuracy: 0.0001)
-        XCTAssertEqual(cardOnlyAllocations[emergency.id, default: 0], 0, accuracy: 0.0001)
-
-        var allAllocations: [UUID: Double] = [:]
-        var allBank: Double = 100
-        var allDistribution: [UUID: Double] = [:]
-        engine.coverOnboardingDeficitsFromBank(
-            settings: settings,
-            policy: .allOnboardingDeficits,
-            allocatedBySubcategoryID: &allAllocations,
-            bankBalance: &allBank,
-            distributedBySubcategoryID: &allDistribution
-        )
-
-        XCTAssertEqual(allAllocations[essential.id, default: 0], 50, accuracy: 0.0001)
-        XCTAssertEqual(allAllocations[emergency.id, default: 0], 50, accuracy: 0.0001)
-        XCTAssertEqual(allBank, 0, accuracy: 0.0001)
-
-        XCTAssertEqual(
-            FreeCapitalCoveragePolicy.none
-                .settingCardDeficitsCoverage(true)
-                .settingEmergencyFundCoverage(true),
-            .allOnboardingDeficits
-        )
-        XCTAssertEqual(
-            FreeCapitalCoveragePolicy.allOnboardingDeficits
-                .settingEmergencyFundCoverage(false),
-            .cardDeficitsOnly
-        )
+        XCTAssertEqual(emergencyOnlyBank, 0, accuracy: 0.0001)
+        XCTAssertEqual(emergencyOnlyDistribution[emergency.id, default: 0], 50, accuracy: 0.0001)
+        XCTAssertEqual(FreeCapitalCoveragePolicy.allCases, [.none, .emergencyFundOnly])
     }
 
     func testApplyIncomeDeltaAllocatesByBasePercent() {
@@ -794,7 +759,7 @@ final class BudgetAllocationEngineTests: XCTestCase {
         XCTAssertEqual(bank, 0, accuracy: 0.0001)
     }
 
-    func testOnboardingCoverageUsesConfirmedStageOrderAndProportionalRemainder() {
+    func testOnboardingTopUpOnlyFundsEmergencyAndPreservesSurplus() {
         let engine = BudgetAllocationEngine()
         let housing = Subcategory(
             name: "Housing",
@@ -867,25 +832,25 @@ final class BudgetAllocationEngineTests: XCTestCase {
         var bank: Double = 100
         var distributed: [UUID: Double] = [:]
 
-        engine.coverOnboardingDeficitsFromBank(
+        engine.applyOnboardingCapital(
             settings: settings,
-            policy: .allOnboardingDeficits,
+            policy: .emergencyFundOnly,
             allocatedBySubcategoryID: &allocated,
             bankBalance: &bank,
-            distributedBySubcategoryID: &distributed
+            lastBankAutoDistributedBySubcategoryID: &distributed
         )
 
-        XCTAssertEqual(allocated[housing.id, default: 0], 30, accuracy: 0.0001)
-        XCTAssertEqual(allocated[food.id, default: 0], 10, accuracy: 0.0001)
-        XCTAssertEqual(allocated[debt.id, default: 0], 30, accuracy: 0.0001)
+        XCTAssertEqual(allocated[housing.id, default: 0], 0, accuracy: 0.0001)
+        XCTAssertEqual(allocated[food.id, default: 0], 0, accuracy: 0.0001)
+        XCTAssertEqual(allocated[debt.id, default: 0], 0, accuracy: 0.0001)
         XCTAssertEqual(allocated[emergency.id, default: 0], 20, accuracy: 0.0001)
-        XCTAssertEqual(allocated[firstOther.id, default: 0], 5, accuracy: 0.0001)
-        XCTAssertEqual(allocated[secondOther.id, default: 0], 5, accuracy: 0.0001)
-        XCTAssertEqual(bank, 0, accuracy: 0.0001)
-        XCTAssertEqual(distributed.values.reduce(0, +), 100, accuracy: 0.0001)
+        XCTAssertEqual(allocated[firstOther.id, default: 0], 0, accuracy: 0.0001)
+        XCTAssertEqual(allocated[secondOther.id, default: 0], 0, accuracy: 0.0001)
+        XCTAssertEqual(bank, 80, accuracy: 0.0001)
+        XCTAssertEqual(distributed.values.reduce(0, +), 20, accuracy: 0.0001)
     }
 
-    func testOnboardingCoverageSplitsEssentialsOfSamePriorityByDeficit() {
+    func testOnboardingTopUpWithoutEmergencyFundLeavesCapitalUntouched() {
         let engine = BudgetAllocationEngine()
         let largerDeficit = Subcategory(
             name: "Larger",
@@ -928,18 +893,18 @@ final class BudgetAllocationEngineTests: XCTestCase {
         var bank: Double = 20
         var distributed: [UUID: Double] = [:]
 
-        engine.coverOnboardingDeficitsFromBank(
+        engine.applyOnboardingCapital(
             settings: settings,
-            policy: .allOnboardingDeficits,
+            policy: .emergencyFundOnly,
             allocatedBySubcategoryID: &allocated,
             bankBalance: &bank,
-            distributedBySubcategoryID: &distributed
+            lastBankAutoDistributedBySubcategoryID: &distributed
         )
 
-        XCTAssertEqual(allocated[largerDeficit.id, default: 0], 15, accuracy: 0.0001)
-        XCTAssertEqual(allocated[smallerDeficit.id, default: 0], 5, accuracy: 0.0001)
+        XCTAssertEqual(allocated[largerDeficit.id, default: 0], 0, accuracy: 0.0001)
+        XCTAssertEqual(allocated[smallerDeficit.id, default: 0], 0, accuracy: 0.0001)
         XCTAssertEqual(allocated[debt.id, default: 0], 0, accuracy: 0.0001)
-        XCTAssertEqual(bank, 0, accuracy: 0.0001)
+        XCTAssertEqual(bank, 20, accuracy: 0.0001)
     }
 
     func testResolveMinimumDeficitsFromBankRespectsPriority() {

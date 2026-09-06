@@ -154,16 +154,18 @@ struct EditSubcategorySheetView: View {
             }
         }
         .confirmationDialog(
-            "Удалить карточку?",
+            target.hidesInsteadOfDeletes ? "Скрыть карточку?" : "Удалить карточку?",
             isPresented: $isDeleteConfirmationPresented,
             titleVisibility: .visible
         ) {
-            Button("Удалить карточку", role: .destructive) {
+            Button(target.hidesInsteadOfDeletes ? "Скрыть карточку" : "Удалить карточку", role: .destructive) {
                 onDelete?()
             }
             Button("Отмена", role: .cancel) {}
         } message: {
-            if currentRemaining > 0 {
+            if target.hidesInsteadOfDeletes {
+                Text("Карточку можно будет вернуть через кнопку «+». История расходов сохранится.")
+            } else if currentRemaining > 0 {
                 Text(deletionBalanceMessage)
             } else {
                 Text("Это действие нельзя отменить.")
@@ -354,7 +356,7 @@ struct EditSubcategorySheetView: View {
             Text("Категория: \(target.categoryTitle)")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            if !target.isSharedExpenseTracker && !target.isSharedReservedCard {
+            if !target.isSharedExpenseTracker {
                 Text("Свободно: \(formattedPercent(max(0, availableForCard)))% и \(currency(availableMoneyForCard))")
                     .font(.caption)
                     .foregroundColor(availableForCard > 0 ? .secondary : AppTheme.negative)
@@ -381,7 +383,7 @@ struct EditSubcategorySheetView: View {
                     .textFieldStyle(.roundedBorder)
                     .focused($isNameFocused)
             }
-            if !target.isSharedExpenseTracker && !target.isSharedReservedCard {
+            if !target.isSharedExpenseTracker {
                 TextField("Процент*", text: $editPercentInput)
                     .keyboardType(.decimalPad)
                     .textFieldStyle(.roundedBorder)
@@ -394,49 +396,36 @@ struct EditSubcategorySheetView: View {
             }
 
             if !target.isSharedExpenseTracker {
-                Toggle(
-                    target.isSharedReservedCard
-                        ? "Поддерживать обязательный резерв"
-                        : "Обязательная минимальная сумма",
-                    isOn: $editRequiresMinimumAmount
-                )
+                Toggle("Обязательная минимальная сумма", isOn: $editRequiresMinimumAmount)
                 .disabled(target.minimumRequirementIsLocked)
 
                 if target.minimumRequirementIsLocked {
-                    Text(target.isSharedReservedCard
-                        ? "Для жилья резерв обязателен. Изменить можно только его целевую сумму."
-                        : "Для карточек «Жилье», «Питание» и «Подушка» обязательный минимум нельзя отключить.")
+                    Text("Для карточек «Питание» и «Подушка» обязательный минимум нельзя отключить.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
 
                 CurrencyInput(
                     text: $editMinAmountInput,
-                    placeholder: target.isSharedReservedCard
-                        ? "Целевая сумма резерва*"
-                        : (editRequiresMinimumAmount
-                            ? "Минимальная сумма*"
-                            : "Минимальная сумма (необязательно)"),
+                    placeholder: editRequiresMinimumAmount
+                        ? "Минимальная сумма*"
+                        : "Минимальная сумма (необязательно)",
                     currencyCode: currencyCode,
                     showsDoneButton: false
                 )
 
                 if editRequiresMinimumAmount,
                    nonNegativeValue(from: editMinAmountInput) <= 0 {
-                    Text(target.isSharedReservedCard
-                        ? "Укажите целевую сумму резерва."
-                        : "Укажите минимальную сумму, чтобы сохранить карточку.")
+                    Text("Укажите минимальную сумму, чтобы сохранить карточку.")
                         .font(.caption)
                         .foregroundStyle(AppTheme.negative)
                 }
-                if !target.isSharedReservedCard {
-                    CurrencyInput(
-                        text: $editMaxAmountInput,
-                        placeholder: "Максимальная сумма",
-                        currencyCode: currencyCode,
-                        showsDoneButton: false
-                    )
-                }
+                CurrencyInput(
+                    text: $editMaxAmountInput,
+                    placeholder: "Максимальная сумма",
+                    currencyCode: currencyCode,
+                    showsDoneButton: false
+                )
             }
             Button("Сохранить параметры", action: saveParameters)
                 .buttonStyle(.bordered)
@@ -445,15 +434,18 @@ struct EditSubcategorySheetView: View {
     }
 
     private var deletionSection: some View {
-        managementSection(title: "Удаление", systemImage: "trash") {
-            Text(target.isSharedExpenseTracker
-                ? "Карточка и её история на текущем экране будут удалены. Бюджет категории не изменится."
-                : target.isSharedReservedCard
-                    ? "Неиспользованный резерв будет возвращён в бюджет категории."
-                    : "Остаток карточки будет возвращён в свободный капитал.")
+        managementSection(
+            title: target.hidesInsteadOfDeletes ? "Отображение" : "Удаление",
+            systemImage: target.hidesInsteadOfDeletes ? "eye.slash" : "trash"
+        ) {
+            Text(target.hidesInsteadOfDeletes
+                ? "Карточка исчезнет из категории, но её история и расходы сохранятся. Вернуть её можно через кнопку «+»."
+                : (target.isSharedExpenseTracker
+                    ? "Карточка и её история на текущем экране будут удалены. Бюджет категории не изменится."
+                    : "Остаток карточки будет возвращён в свободный капитал."))
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            Button("Удалить карточку", role: .destructive) {
+            Button(target.hidesInsteadOfDeletes ? "Скрыть карточку" : "Удалить карточку", role: .destructive) {
                 isDeleteConfirmationPresented = true
             }
             .buttonStyle(.bordered)
@@ -530,9 +522,6 @@ struct EditSubcategorySheetView: View {
     }
 
     private var deletionBalanceMessage: String {
-        if target.isSharedReservedCard {
-            return "Неиспользованный резерв \(currency(currentRemaining)) будет возвращён в бюджет категории."
-        }
         return "Остаток \(currency(currentRemaining)) будет возвращён в свободный капитал."
     }
 

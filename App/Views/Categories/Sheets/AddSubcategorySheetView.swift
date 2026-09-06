@@ -40,113 +40,123 @@ struct AddSubcategorySheetView: View {
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
 
-                    if !target.usesSharedCategoryBudget {
-                        Text("Свободно: \(formattedPercent(max(0, freePercent)))%")
-                            .font(.subheadline)
-                            .foregroundColor(freePercent > 0 ? .secondary : AppTheme.negative)
-                    }
+                    if target.allowsCustomCardCreation {
+                        if !target.usesSharedCategoryBudget {
+                            Text("Свободно: \(formattedPercent(max(0, freePercent)))%")
+                                .font(.subheadline)
+                                .foregroundColor(freePercent > 0 ? .secondary : AppTheme.negative)
+                        }
 
-                    if target.usesSharedCategoryBudget {
-                        Label(
-                            "Карточка будет учитывать расходы из общего бюджета категории и не получит отдельный баланс.",
-                            systemImage: "rectangle.stack.badge.plus"
-                        )
-                        .font(.caption)
-                        .foregroundStyle(AppTheme.accent)
-                        .fixedSize(horizontal: false, vertical: true)
-                    } else {
-                        Text("Свободно денег: \(currency(freeMoney))")
-                            .font(.subheadline)
-                            .foregroundColor(freeMoney > 0 ? .secondary : AppTheme.negative)
+                        if target.usesSharedCategoryBudget {
+                            Label(
+                                "Карточка будет учитывать расходы из общего бюджета категории и не получит отдельный баланс.",
+                                systemImage: "rectangle.stack.badge.plus"
+                            )
+                            .font(.caption)
+                            .foregroundStyle(AppTheme.accent)
+                            .fixedSize(horizontal: false, vertical: true)
+                        } else {
+                            Text("Свободно денег: \(currency(freeMoney))")
+                                .font(.subheadline)
+                                .foregroundColor(freeMoney > 0 ? .secondary : AppTheme.negative)
 
-                        Text("Из них в свободном капитале: \(currency(bankAvailableAmount))")
+                            Text("Из них в свободном капитале: \(currency(bankAvailableAmount))")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+
+                        if let coverageRequirement, requestedMinAmount > 0 {
+                            coverageInfo(requirement: coverageRequirement)
+                        }
+
+                        if !target.usesSharedCategoryBudget && freePercent <= 0 {
+                            Text("Лимит 100% исчерпан. Добавление новой карточки недоступно.")
+                                .font(.caption)
+                                .foregroundStyle(AppTheme.negative)
+                        }
+
+                        Text(target.usesSharedCategoryBudget
+                            ? "Новая карточка не изменит бюджет категории или резерв жилья."
+                            : "Пользовательские карточки всегда создаются с низким приоритетом.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                    }
 
-                    if let coverageRequirement, requestedMinAmount > 0 {
-                        coverageInfo(requirement: coverageRequirement)
-                    }
+                        if !visibleRecommendedCards.isEmpty {
+                            recommendedCardsSection
+                            Divider()
+                            Text("Создать свою карточку")
+                                .font(.headline)
+                        }
 
-                    if !target.usesSharedCategoryBudget && freePercent <= 0 {
-                        Text("Лимит 100% исчерпан. Добавление новой карточки недоступно.")
-                            .font(.caption)
-                            .foregroundStyle(AppTheme.negative)
-                    }
+                        SubcategoryIconPickerView(selectedIconName: $subcategoryIconName)
 
-                    Text(target.usesSharedCategoryBudget
-                        ? "Новая карточка не изменит бюджет категории или резерв жилья."
-                        : "Пользовательские карточки всегда создаются с низким приоритетом.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-
-                    if !visibleRecommendedCards.isEmpty {
-                        recommendedCardsSection
-                        Divider()
-                        Text("Создать свою карточку")
-                            .font(.headline)
-                    }
-
-                    SubcategoryIconPickerView(selectedIconName: $subcategoryIconName)
-
-                    TextField("Название*", text: $subcategoryNameInput)
-                        .textFieldStyle(.roundedBorder)
-                        .focused($isNameFocused)
-
-                    if !target.usesSharedCategoryBudget {
-                        TextField("Основной процент*", text: $subcategoryPercentInput)
-                            .keyboardType(.decimalPad)
+                        TextField("Название*", text: $subcategoryNameInput)
                             .textFieldStyle(.roundedBorder)
+                            .focused($isNameFocused)
 
-                        if requestedPercent > freePercent, requestedPercent > 0 {
-                            Text("Превышение лимита: доступно не более \(formattedPercent(max(0, freePercent)))%.")
-                                .font(.caption)
-                                .foregroundStyle(AppTheme.negative)
-                        }
-                    }
+                        if !target.usesSharedCategoryBudget {
+                            TextField("Основной процент*", text: $subcategoryPercentInput)
+                                .keyboardType(.decimalPad)
+                                .textFieldStyle(.roundedBorder)
 
-                    if !target.usesSharedCategoryBudget {
-                        Toggle(
-                            "Обязательная минимальная сумма",
-                            isOn: $subcategoryRequiresMinimumAmount
-                        )
-
-                        CurrencyInput(
-                            text: $subcategoryMinAmountInput,
-                            placeholder: subcategoryRequiresMinimumAmount
-                                ? "Минимальная сумма*"
-                                : "Минимальная сумма (необязательно)",
-                            currencyCode: currencyCode,
-                            showsDoneButton: false
-                        )
-
-                        if subcategoryRequiresMinimumAmount, requestedMinAmount <= 0 {
-                            Text("Укажите минимальную сумму, чтобы добавить карточку.")
-                                .font(.caption)
-                                .foregroundStyle(AppTheme.negative)
+                            if requestedPercent > freePercent, requestedPercent > 0 {
+                                Text("Превышение лимита: доступно не более \(formattedPercent(max(0, freePercent)))%.")
+                                    .font(.caption)
+                                    .foregroundStyle(AppTheme.negative)
+                            }
                         }
 
-                        CurrencyInput(
-                            text: $subcategoryMaxAmountInput,
-                            placeholder: "Максимальная сумма",
-                            currencyCode: currencyCode,
-                            showsDoneButton: false
-                        )
-                    }
+                        if !target.usesSharedCategoryBudget {
+                            Toggle(
+                                "Обязательная минимальная сумма",
+                                isOn: $subcategoryRequiresMinimumAmount
+                            )
 
-                    Button("Добавить карточку") {
-                        if let coverageRequirement, coverageRequirement.canCover {
-                            isCoverageChoicePresented = true
-                        } else {
-                            onCreate()
+                            CurrencyInput(
+                                text: $subcategoryMinAmountInput,
+                                placeholder: subcategoryRequiresMinimumAmount
+                                    ? "Минимальная сумма*"
+                                    : "Минимальная сумма (необязательно)",
+                                currencyCode: currencyCode,
+                                showsDoneButton: false
+                            )
+
+                            if subcategoryRequiresMinimumAmount, requestedMinAmount <= 0 {
+                                Text("Укажите минимальную сумму, чтобы добавить карточку.")
+                                    .font(.caption)
+                                    .foregroundStyle(AppTheme.negative)
+                            }
+
+                            CurrencyInput(
+                                text: $subcategoryMaxAmountInput,
+                                placeholder: "Максимальная сумма",
+                                currencyCode: currencyCode,
+                                showsDoneButton: false
+                            )
                         }
+
+                        Button("Добавить карточку") {
+                            if let coverageRequirement, coverageRequirement.canCover {
+                                isCoverageChoicePresented = true
+                            } else {
+                                onCreate()
+                            }
+                        }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(!canCreate)
+                    } else {
+                        Text("Выберите карточки, которые хотите вернуть.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+
+                        recommendedCardsSection
                     }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(!canCreate)
                 }
                 .padding()
             }
-            .navigationTitle("Новая подкатегория")
+            .navigationTitle(
+                target.allowsCustomCardCreation ? "Новая подкатегория" : "Скрытые карточки"
+            )
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -169,7 +179,7 @@ struct AddSubcategorySheetView: View {
                 if subcategoryIconName.isEmpty {
                     subcategoryIconName = SubcategoryIconCatalog.selectableSymbols.first ?? SubcategoryIconCatalog.fallbackSymbol
                 }
-                if recommendedCards.isEmpty {
+                if target.allowsCustomCardCreation, recommendedCards.isEmpty {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
                         isNameFocused = true
                     }
@@ -220,11 +230,13 @@ struct AddSubcategorySheetView: View {
 
     private var recommendedCardsSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Готовые карточки")
+            Text(target.allowsCustomCardCreation ? "Готовые карточки" : "Скрытые карточки")
                 .font(.headline)
-            Text(target.usesSharedCategoryBudget
-                ? "Добавляются как карточки учёта расходов без отдельного баланса."
-                : "Добавляются с параметрами, рассчитанными при стартовой настройке.")
+            Text(target.allowsCustomCardCreation
+                ? (target.usesSharedCategoryBudget
+                    ? "Добавляются как карточки учёта расходов без отдельного баланса."
+                    : "Добавляются с параметрами, рассчитанными при стартовой настройке.")
+                : "Нажмите, чтобы снова показать карточку.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
 

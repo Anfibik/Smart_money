@@ -1,6 +1,29 @@
 import Foundation
 
 struct StartOnboardingBuilder {
+    private enum EmergencyFundFormula {
+        static let coverageMonths = 6.0
+
+        static let userFood = 0.20
+        static let userHygiene = 0.02
+        static let userHealth = 0.05
+        static let userTransportWithCar = 0.10
+        static let userTransportWithoutCar = 0.02
+        static let userHousehold = 0.02
+
+        static let partnerFood = 0.10
+        static let partnerHygiene = 0.02
+        static let partnerHealth = 0.05
+        static let partnerTransport = 0.05
+        static let partnerHousehold = 0.02
+
+        static let childFood = 0.10
+        static let childHealth = 0.02
+        static let childHygiene = 0.01
+
+        static let pets = 0.02
+    }
+
     private let allocationEngine: BudgetAllocationEngine
     private let cardCatalog: SystemCardCatalog
 
@@ -26,6 +49,11 @@ struct StartOnboardingBuilder {
         var categoryPoolAvailableByID = Dictionary(
             uniqueKeysWithValues: settings.categories.map { ($0.id, 0.0) }
         )
+        var categoryReserveAvailableByID = Dictionary(
+            uniqueKeysWithValues: settings.categories.compactMap { category in
+                category.reserve == nil ? nil : (category.id, 0.0)
+            }
+        )
         var allocatedBySubcategoryID = Dictionary(
             uniqueKeysWithValues: settings.categories.flatMap { category in
                 category.subcategories.map { ($0.id, 0.0) }
@@ -49,6 +77,7 @@ struct StartOnboardingBuilder {
                 settings: settings,
                 categoryTargetBaselineByID: &categoryTargetBaselineByID,
                 categoryPoolAvailableByID: &categoryPoolAvailableByID,
+                categoryReserveAvailableByID: &categoryReserveAvailableByID,
                 allocatedBySubcategoryID: &allocatedBySubcategoryID,
                 bankBalance: &bankBalance,
                 lastIncomeToBankByCategoryID: &lastIncomeToBankByCategoryID,
@@ -58,6 +87,7 @@ struct StartOnboardingBuilder {
         roundInitialFormationMoney(
             settings: settings,
             categoryPoolAvailableByID: &categoryPoolAvailableByID,
+            categoryReserveAvailableByID: &categoryReserveAvailableByID,
             allocatedBySubcategoryID: &allocatedBySubcategoryID,
             bankBalance: &bankBalance,
             lastIncomeToBankByCategoryID: &lastIncomeToBankByCategoryID,
@@ -68,6 +98,7 @@ struct StartOnboardingBuilder {
             input: input,
             settings: settings,
             categoryPoolAvailableByID: categoryPoolAvailableByID,
+            categoryReserveAvailableByID: categoryReserveAvailableByID,
             allocatedBySubcategoryID: allocatedBySubcategoryID,
             lastIncomeToBankByCategoryID: lastIncomeToBankByCategoryID,
             lastBankAutoDistributedBySubcategoryID: lastBankAutoDistributedBySubcategoryID,
@@ -81,16 +112,14 @@ struct StartOnboardingBuilder {
             allocationEngine.applyOnboardingCapital(
                 settings: settings,
                 policy: capitalCoveragePolicy,
-                categoryTargetBaselineByID: &categoryTargetBaselineByID,
-                categoryPoolAvailableByID: &categoryPoolAvailableByID,
                 allocatedBySubcategoryID: &allocatedBySubcategoryID,
                 bankBalance: &bankBalance,
-                lastIncomeToBankByCategoryID: &lastIncomeToBankByCategoryID,
                 lastBankAutoDistributedBySubcategoryID: &lastBankAutoDistributedBySubcategoryID
             )
             roundInitialFormationMoney(
                 settings: settings,
                 categoryPoolAvailableByID: &categoryPoolAvailableByID,
+                categoryReserveAvailableByID: &categoryReserveAvailableByID,
                 allocatedBySubcategoryID: &allocatedBySubcategoryID,
                 bankBalance: &bankBalance,
                 lastIncomeToBankByCategoryID: &lastIncomeToBankByCategoryID,
@@ -103,6 +132,7 @@ struct StartOnboardingBuilder {
                 input: input,
                 settings: settings,
                 categoryPoolAvailableByID: categoryPoolAvailableByID,
+                categoryReserveAvailableByID: categoryReserveAvailableByID,
                 allocatedBySubcategoryID: allocatedBySubcategoryID,
                 lastIncomeToBankByCategoryID: lastIncomeToBankByCategoryID,
                 lastBankAutoDistributedBySubcategoryID: lastBankAutoDistributedBySubcategoryID,
@@ -114,54 +144,32 @@ struct StartOnboardingBuilder {
         // больше не превращается в минимумы обычных карточек общего бюджета.
         let configuredEmergencyTarget = settings.categories.flatMap(\.subcategories)
             .first(where: { $0.systemKey == .emergencyFund })?.minLimit ?? 0
-        let mandatoryLivingMonthly = input.budgetMode == .categoryPool
-            ? configuredEmergencyTarget / 6
-            : roundToWholeHryvnia(computeMandatoryLivingMonthly(from: settings))
-        let monthlyMinimumExcludingEmergency = roundToWholeHryvnia(computeMonthlyMinimumExcludingEmergency(from: settings))
-        let emergencyTarget = roundToWholeHryvnia(mandatoryLivingMonthly * 6)
+        let emergencyTarget = roundToWholeHryvnia(configuredEmergencyTarget)
         let remainingFreeCapital = roundToWholeHryvnia(max(0, bankBalance))
-        let capitalAppliedToMinimums = roundToWholeHryvnia(
+        let capitalAppliedToEmergencyFund = roundToWholeHryvnia(
             max(0, freeCapitalBeforeCoverage - bankBalance)
         )
-        let appliedCoveragePolicy = capitalAppliedToMinimums > 0.01
+        let appliedCoveragePolicy = capitalAppliedToEmergencyFund > 0.01
             ? capitalCoveragePolicy
             : .none
-        let totalDeficit = roundToWholeHryvnia(distribution.categoryAllocations.reduce(0) { $0 + $1.deficitAmount })
-        let coverageMonths: Double?
-        if monthlyMinimumExcludingEmergency > 0 {
-            coverageMonths = roundToCents(remainingFreeCapital / monthlyMinimumExcludingEmergency)
-        } else {
-            coverageMonths = nil
-        }
-
         let configuration = StartOnboardingConfiguration(
             input: input,
             settings: settings,
             categoryBudgets: categoryBudgets,
             capitalCoveragePolicy: appliedCoveragePolicy,
-            mandatoryLivingMonthly: mandatoryLivingMonthly,
-            monthlyMinimumExcludingEmergency: monthlyMinimumExcludingEmergency,
             emergencyTarget: emergencyTarget,
-            capitalAppliedToMinimums: capitalAppliedToMinimums,
-            remainingFreeCapital: remainingFreeCapital,
-            freeCapitalCoverageMonths: coverageMonths,
-            totalDeficit: totalDeficit
+            capitalAppliedToEmergencyFund: capitalAppliedToEmergencyFund,
+            remainingFreeCapital: remainingFreeCapital
         )
 
         return StartOnboardingPreview(
             configuration: configuration,
-            distribution: distribution,
-            warnings: buildWarnings(
-                input: input,
-                settings: settings,
-                totalDeficit: totalDeficit,
-                remainingFreeCapital: remainingFreeCapital
-            )
+            distribution: distribution
         )
     }
 
     func onboardingCardDescriptors(for input: StartOnboardingInput) -> [StartSystemCardDescriptor] {
-        onboardingCardDescriptors(for: input, categoryBudgets: buildCategoryBudgets(for: input))
+        makeOnboardingCardDescriptors(for: input)
     }
 
     private func buildCategoryBudgets(for input: StartOnboardingInput) -> [StartCategoryBudget] {
@@ -179,8 +187,7 @@ struct StartOnboardingBuilder {
         for input: StartOnboardingInput,
         categoryBudgets: [StartCategoryBudget]
     ) -> BudgetSettings {
-        let budgetsByType = Dictionary(uniqueKeysWithValues: categoryBudgets.map { ($0.type, $0.monthlyAmount) })
-        let descriptors = onboardingCardDescriptors(for: input, categoryBudgets: categoryBudgets)
+        let descriptors = makeOnboardingCardDescriptors(for: input)
         let activeDescriptorsByCategory = Dictionary(
             grouping: descriptors.filter(\.isActive),
             by: \.categoryType
@@ -190,13 +197,11 @@ struct StartOnboardingBuilder {
             ExpenseCategory(
                 type: categoryType,
                 percentage: input.strategy.categoryPercentages[categoryType, default: 0],
-                budgetBehavior: categoryType.budgetBehavior(for: input.budgetMode),
+                budgetBehavior: categoryType.budgetBehavior,
+                reserve: categoryType == .essentials
+                    ? CategoryBudgetReserve(systemKey: .housing, targetAmount: input.housingCost)
+                    : nil,
                 subcategories: activeDescriptorsByCategory[categoryType, default: []].map(subcategory(from:))
-                    + buildCustomSubcategories(
-                        for: categoryType,
-                        input: input,
-                        categoryBudget: budgetsByType[categoryType, default: 0]
-                    )
             )
         }
 
@@ -231,106 +236,49 @@ struct StartOnboardingBuilder {
             }
 
         return BudgetSettings(
-            budgetMode: input.budgetMode,
             categories: categories,
             currencyCode: "UAH",
             recommendationTemplates: recommendationTemplates
         )
     }
 
-    private func onboardingCardDescriptors(
-        for input: StartOnboardingInput,
-        categoryBudgets: [StartCategoryBudget]
+    private func makeOnboardingCardDescriptors(
+        for input: StartOnboardingInput
     ) -> [StartSystemCardDescriptor] {
-        let budgetsByType = Dictionary(uniqueKeysWithValues: categoryBudgets.map { ($0.type, $0.monthlyAmount) })
-        let essentialsBudget = budgetsByType[.essentials, default: 0]
         let selectedRecommendations = Set(input.selectedRecommendationKeys)
         let presentationContext = SystemCardPresentationContext(
             housingIsRented: input.housingType == .rented,
             hasCar: input.hasCar
         )
 
-        let housingPercentage = input.housingType == .rented ? 25.0 : 10.0
-        let foodPercentage = 20.0
-            + (Double(input.adultDependentsCount) * 4.0)
-            + (Double(input.childrenCount) * 2.0)
-        let healthPercentage = 3.0
-            + (Double(input.adultDependentsCount) * 0.5)
-            + (Double(input.childrenCount) * 1.0)
-            + (Double(input.elderlyDependentsCount) * 5.0)
-        let hygienePercentage = 5.0
-        let childrenPercentage = input.childrenCount > 0 ? 10.0 : nil
-        let animalsPercentage = input.petsCount > 0 ? 3.0 : nil
-        let transportPercentage = input.hasCar ? 10.0 : 5.0
         let hasDebt = input.capital < 0
-
         let housingMin = roundToWholeHryvnia(input.housingCost)
-        let foodMin = roundToWholeHryvnia(
-            8000.0 * (1.0 + (Double(input.adultDependentsCount) * 0.8))
-                + (Double(input.childrenCount) * 5000.0)
-        )
-        let healthMin = roundToWholeHryvnia(
-            max(
-                essentialsBudget * (healthPercentage / 100.0),
-                Double(input.totalPeopleCount) * 500.0
-            )
-        )
-        let hygieneMin = 500.0
-        let childrenMin = roundToWholeHryvnia(essentialsBudget * ((childrenPercentage ?? 0) / 100.0))
-        let animalsMin = roundToWholeHryvnia(Double(input.petsCount) * 1000.0)
-        let transportMin = input.hasCar ? 2000.0 : 1000.0
-        let creditMin = roundToWholeHryvnia(input.creditMonthlyPayment)
-
-        let mandatoryLivingMonthly = housingMin + foodMin + healthMin + hygieneMin + childrenMin + animalsMin + transportMin + creditMin
-        let emergencyTarget = roundToWholeHryvnia(mandatoryLivingMonthly * 6.0)
+        let emergencyTarget = emergencyFundTarget(for: input)
 
         var cards: [StartSystemCardDescriptor] = [
             activeDescriptor(
                 systemKey: .housing,
-                percentage: housingPercentage,
+                note: "Аренда, налоги, коммунальные.",
                 minLimit: housingMin,
-                priority: housingPercentage > 10.0001 ? .high : .medium,
-                appMode: input.budgetMode,
+                priority: input.housingType == .rented ? .high : .medium,
                 context: presentationContext
             ),
             activeDescriptor(
                 systemKey: .food,
-                percentage: foodPercentage,
-                minLimit: foodMin,
-                priority: housingPercentage > 10.0001 ? .medium : .high,
-                appMode: input.budgetMode,
+                priority: input.housingType == .rented ? .medium : .high,
                 context: presentationContext
             ),
             activeDescriptor(
                 systemKey: .health,
-                percentage: healthPercentage,
-                minLimit: healthMin,
-                appMode: input.budgetMode,
                 context: presentationContext
             ),
             activeDescriptor(
                 systemKey: .hygiene,
-                percentage: hygienePercentage,
-                minLimit: hygieneMin,
-                appMode: input.budgetMode,
                 context: presentationContext
             ),
             activeDescriptor(
                 systemKey: .transport,
-                percentage: transportPercentage,
-                minLimit: transportMin,
                 iconName: input.hasCar ? "car.fill" : "tram.fill",
-                appMode: input.budgetMode,
-                context: presentationContext
-            ),
-            activeDescriptor(
-                systemKey: .shopping,
-                appMode: input.budgetMode,
-                context: presentationContext
-            ),
-            activeDescriptor(
-                systemKey: .entertainment,
-                appMode: input.budgetMode,
                 context: presentationContext
             ),
             activeDescriptor(
@@ -338,21 +286,16 @@ struct StartOnboardingBuilder {
                 minLimit: emergencyTarget,
                 maxLimit: emergencyTarget,
                 priority: hasDebt ? .medium : .high,
-                appMode: input.budgetMode,
                 context: presentationContext
             )
         ]
 
-        if input.budgetMode == .categoryPool {
-            cards.removeAll { $0.categoryType == .wants }
-            cards.append(activeDescriptor(
-                systemKey: .household,
-                appMode: input.budgetMode,
-                context: presentationContext
-            ))
-        }
+        cards.append(activeDescriptor(
+            systemKey: .household,
+            context: presentationContext
+        ))
 
-        cards += cardCatalog.recommendedDefinitions(for: input.budgetMode).map { definition in
+        cards += cardCatalog.recommendedDefinitions.map { definition in
             recommendationDescriptor(
                 definition: definition,
                 maxLimit: definition.systemKey == .goal && input.goalTargetAmount > 0
@@ -361,34 +304,50 @@ struct StartOnboardingBuilder {
                 balanceCurrencyCode: definition.systemKey == .currency
                     ? input.foreignCurrency.rawValue
                     : nil,
-                appMode: input.budgetMode,
                 selectedRecommendations: selectedRecommendations
             )
         }
 
-        if let childrenPercentage {
-            cards.append(
-                activeDescriptor(
-                    systemKey: .children,
-                    percentage: childrenPercentage,
-                    minLimit: childrenMin,
-                    appMode: input.budgetMode,
-                    context: presentationContext
-                )
-            )
+        let familyCardName: String
+        let familyCardNote: String
+        switch (input.hasPartner, input.childrenCount > 0) {
+        case (true, true):
+            familyCardName = "Семья"
+            familyCardNote = "Общие затраты на семью и обеспечение ребенка"
+        case (true, false):
+            familyCardName = "Партнер"
+            familyCardNote = "Расходы партнёра, кроме питания и здоровья"
+        case (false, true):
+            familyCardName = "Дети"
+            familyCardNote = "Все детские расходы, кроме питания и здоровья"
+        case (false, false):
+            familyCardName = "Семья"
+            familyCardNote = "Общие затраты на семью и обеспечение ребенка"
         }
+        cards.append(
+            activeDescriptor(
+                systemKey: .children,
+                name: familyCardName,
+                note: familyCardNote,
+                isVisible: input.hasPartner || input.childrenCount > 0,
+                context: presentationContext
+            )
+        )
 
-        if let animalsPercentage {
-            cards.append(
-                activeDescriptor(
-                    systemKey: .animals,
-                    percentage: animalsPercentage,
-                    minLimit: animalsMin,
-                    appMode: input.budgetMode,
-                    context: presentationContext
-                )
+        cards.append(
+            activeDescriptor(
+                systemKey: .animals,
+                isVisible: input.petsCount > 0,
+                context: presentationContext
             )
-        }
+        )
+
+        cards.append(
+            activeDescriptor(
+                systemKey: .communications,
+                context: presentationContext
+            )
+        )
 
         if hasDebt {
             let debtAmount = roundToWholeHryvnia(abs(min(0, input.capital)))
@@ -399,7 +358,6 @@ struct StartOnboardingBuilder {
                     minLimit: debtAmount,
                     maxLimit: debtAmount,
                     priority: .high,
-                    appMode: input.budgetMode,
                     context: presentationContext
                 )
             )
@@ -409,9 +367,6 @@ struct StartOnboardingBuilder {
             cards.append(
                 activeDescriptor(
                     systemKey: .credit,
-                    percentage: 10,
-                    minLimit: creditMin,
-                    appMode: input.budgetMode,
                     context: presentationContext
                 )
             )
@@ -422,41 +377,44 @@ struct StartOnboardingBuilder {
         }
     }
 
-    private func buildCustomSubcategories(
-        for categoryType: ExpenseCategoryType,
-        input: StartOnboardingInput,
-        categoryBudget: Double
-    ) -> [Subcategory] {
-        input.customCards
-            .filter { $0.categoryType == categoryType }
-            .map { custom in
-                let derivedPercentage: Double
-                if let percentage = custom.percentage {
-                    derivedPercentage = percentage
-                } else if categoryBudget > 0 {
-                    derivedPercentage = roundToCents((custom.minLimit / categoryBudget) * 100.0)
-                } else {
-                    derivedPercentage = 0
-                }
-
-                return Subcategory(
-                    id: custom.id,
-                    name: custom.name,
-                    isSystem: false,
-                    iconName: custom.iconName,
-                    percentage: max(0, derivedPercentage),
-                    fixedMinimumPercentage: nil,
-                    minLimit: roundToWholeHryvnia(custom.minLimit),
-                    maxLimit: nil,
-                    priority: SubcategoryPriorityLevel.low.rawValue,
-                    moneyBehavior: categoryType.defaultCardMoneyBehavior(for: input.budgetMode),
-                    spentAmount: 0
-                )
-            }
+    private func emergencyFundTarget(for input: StartOnboardingInput) -> Double {
+        let userPercentage = EmergencyFundFormula.userFood
+            + EmergencyFundFormula.userHygiene
+            + EmergencyFundFormula.userHealth
+            + (input.hasCar
+                ? EmergencyFundFormula.userTransportWithCar
+                : EmergencyFundFormula.userTransportWithoutCar)
+            + EmergencyFundFormula.userHousehold
+        let partnerPercentage = input.hasPartner
+            ? EmergencyFundFormula.partnerFood
+                + EmergencyFundFormula.partnerHygiene
+                + EmergencyFundFormula.partnerHealth
+                + EmergencyFundFormula.partnerTransport
+                + EmergencyFundFormula.partnerHousehold
+            : 0
+        let childPercentage = input.childrenCount > 0
+            ? EmergencyFundFormula.childFood
+                + EmergencyFundFormula.childHealth
+                + EmergencyFundFormula.childHygiene
+            : 0
+        let petsPercentage = input.petsCount > 0 ? EmergencyFundFormula.pets : 0
+        let monthlyNeeds = input.housingCost
+            + input.creditMonthlyPayment
+            + input.monthlyIncome * (
+                userPercentage
+                    + partnerPercentage
+                    + childPercentage
+                    + petsPercentage
+            )
+        let emergencyTarget = roundToWholeHryvnia(
+            monthlyNeeds * EmergencyFundFormula.coverageMonths
+        )
+        return emergencyTarget
     }
 
     private func systemSubcategory(
         systemKey: SystemSubcategoryKey,
+        name: String? = nil,
         percentage: Double,
         minLimit: Double,
         maxLimit: Double? = nil,
@@ -465,13 +423,14 @@ struct StartOnboardingBuilder {
         fundingMode: SubcategoryFundingMode = .automatic,
         moneyBehavior: CardMoneyBehavior,
         balanceCurrencyCode: String? = nil,
-        isRequired: Bool = true
+        isRequired: Bool = true,
+        isVisible: Bool = true
     ) -> Subcategory {
         Subcategory(
-            name: systemKey == .housing && moneyBehavior == .reservedExpense
-                ? "Проживание" : systemKey.defaultName,
+            name: name ?? (systemKey == .housing ? "Проживание" : systemKey.defaultName),
             isSystem: true,
             isRequired: isRequired,
+            isVisible: isVisible,
             systemKey: systemKey,
             iconName: iconName ?? cardCatalog.definition(for: systemKey).iconName,
             percentage: percentage,
@@ -489,6 +448,7 @@ struct StartOnboardingBuilder {
     private func subcategory(from descriptor: StartSystemCardDescriptor) -> Subcategory {
         systemSubcategory(
             systemKey: descriptor.systemKey,
+            name: descriptor.name,
             percentage: descriptor.basePercentage,
             minLimit: descriptor.minLimit,
             maxLimit: descriptor.maxLimit,
@@ -497,42 +457,46 @@ struct StartOnboardingBuilder {
             fundingMode: descriptor.fundingMode,
             moneyBehavior: descriptor.moneyBehavior,
             balanceCurrencyCode: descriptor.balanceCurrencyCode,
-            isRequired: !descriptor.isRecommended
+            isRequired: descriptor.categoryType == .essentials
+                ? descriptor.systemKey == .housing || descriptor.systemKey == .food
+                : !descriptor.isRecommended,
+            isVisible: descriptor.isVisible
         )
     }
 
     private func activeDescriptor(
         systemKey: SystemSubcategoryKey,
+        name: String? = nil,
+        note: String? = nil,
         percentage: Double? = nil,
         minLimit: Double? = nil,
         maxLimit: Double? = nil,
         priority: SubcategoryPriorityLevel? = nil,
         iconName: String? = nil,
-        appMode: AppBudgetMode,
+        isVisible: Bool = true,
         context: SystemCardPresentationContext
     ) -> StartSystemCardDescriptor {
         let definition = cardCatalog.definition(for: systemKey)
-        let behavior = definition.categoryType.defaultCardMoneyBehavior(for: appMode, systemKey: systemKey)
+        let behavior = definition.categoryType.defaultCardMoneyBehavior(systemKey: systemKey)
 
         return StartSystemCardDescriptor(
             categoryType: definition.categoryType,
             systemKey: systemKey,
-            name: systemKey == .housing && appMode == .categoryPool
-                ? "Проживание" : definition.name,
+            name: name ?? (systemKey == .housing ? "Проживание" : definition.name),
             iconName: iconName ?? definition.iconName,
-            note: cardCatalog.description(for: systemKey, context: context),
-            basePercentage: behavior == .expenseTracker || behavior == .reservedExpense ? 0 : (percentage ?? definition.defaultPercentage),
+            note: note ?? cardCatalog.description(for: systemKey, context: context),
+            basePercentage: behavior == .expenseTracker ? 0 : (percentage ?? definition.defaultPercentage),
             minLimit: behavior == .expenseTracker ? 0 : (minLimit ?? definition.defaultMinLimit),
-            maxLimit: behavior == .expenseTracker || behavior == .reservedExpense ? nil : maxLimit,
+            maxLimit: behavior == .expenseTracker ? nil : maxLimit,
             priority: priority ?? definition.defaultPriority,
             fundingMode: definition.fundingMode,
             moneyBehavior: definition.categoryType.defaultCardMoneyBehavior(
-                for: appMode,
                 systemKey: systemKey
             ),
             balanceCurrencyCode: nil,
             isRecommended: false,
-            isActive: true
+            isActive: true,
+            isVisible: isVisible
         )
     }
 
@@ -540,10 +504,9 @@ struct StartOnboardingBuilder {
         definition: SystemCardDefinition,
         maxLimit: Double? = nil,
         balanceCurrencyCode: String? = nil,
-        appMode: AppBudgetMode,
         selectedRecommendations: Set<SystemSubcategoryKey>
     ) -> StartSystemCardDescriptor {
-        let behavior = definition.categoryType.defaultCardMoneyBehavior(for: appMode, systemKey: definition.systemKey)
+        let behavior = definition.categoryType.defaultCardMoneyBehavior(systemKey: definition.systemKey)
         return StartSystemCardDescriptor(
             categoryType: definition.categoryType,
             systemKey: definition.systemKey,
@@ -556,95 +519,20 @@ struct StartOnboardingBuilder {
             priority: definition.defaultPriority,
             fundingMode: definition.fundingMode,
             moneyBehavior: definition.categoryType.defaultCardMoneyBehavior(
-                for: appMode,
                 systemKey: definition.systemKey
             ),
             balanceCurrencyCode: balanceCurrencyCode,
             isRecommended: true,
-            isActive: selectedRecommendations.contains(definition.systemKey)
+            isActive: selectedRecommendations.contains(definition.systemKey),
+            isVisible: true
         )
-    }
-
-    private func computeMandatoryLivingMonthly(from settings: BudgetSettings) -> Double {
-        settings.categories
-            .flatMap(\.subcategories)
-            .filter { subcategory in
-                guard let systemKey = subcategory.systemKey else { return false }
-                return mandatoryLivingSystemKeys.contains(systemKey)
-            }
-            .reduce(0) { $0 + max(0, $1.minLimit ?? 0) }
-    }
-
-    private func computeMonthlyMinimumExcludingEmergency(from settings: BudgetSettings) -> Double {
-        settings.categories.reduce(0.0) { partialResult, category in
-            partialResult + category.subcategories.reduce(0.0) { subTotal, subcategory in
-                if category.type == .savings
-                    && (subcategory.systemKey == .emergencyFund || subcategory.systemKey == .debt) {
-                    return subTotal
-                }
-                return subTotal + max(0, subcategory.minLimit ?? 0)
-            }
-        }
-    }
-
-    private func buildWarnings(
-        input: StartOnboardingInput,
-        settings: BudgetSettings,
-        totalDeficit: Double,
-        remainingFreeCapital: Double
-    ) -> [String] {
-        var warnings: [String] = []
-        let monthlyMinimum = roundToCents(computeMonthlyMinimumExcludingEmergency(from: settings))
-        if monthlyMinimum > input.monthlyIncome + 0.01 {
-            let shortfall = roundToCents(monthlyMinimum - input.monthlyIncome)
-            warnings.append(
-                "Доход ниже общей суммы обязательных минимумов на \(formattedWarningCurrency(shortfall)) в месяц."
-            )
-        }
-
-        if totalDeficit > 0.01 {
-            if remainingFreeCapital > 0.01 {
-                warnings.append(
-                    "Не покрыты минимальные суммы на \(formattedWarningCurrency(totalDeficit)). Их можно покрыть из свободного капитала на итоговом экране."
-                )
-            } else {
-                warnings.append(
-                    "После распределения не покрыты минимальные суммы на \(formattedWarningCurrency(totalDeficit)). Скорректируйте стратегию, минимумы или доход."
-                )
-            }
-        }
-
-        if input.capital < 0 {
-            warnings.append("Отрицательный капитал не идет в свободный капитал. Он учитывается через карточку «Долг».")
-        } else if input.positiveCapital + 0.01 < input.monthlyIncome {
-            let shortfall = input.monthlyIncome - input.positiveCapital
-            warnings.append(
-                "Для полного стартового распределения не хватает \(formattedWarningCurrency(shortfall)) текущего капитала."
-            )
-        }
-
-        var seen = Set<String>()
-        return warnings.filter { seen.insert($0).inserted }
-    }
-
-    private func formattedWarningCurrency(_ value: Double) -> String {
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .decimal
-        formatter.locale = Locale(identifier: "uk_UA")
-        formatter.minimumFractionDigits = 0
-        formatter.maximumFractionDigits = 0
-        formatter.groupingSeparator = " "
-        formatter.decimalSeparator = ","
-
-        let amount = formatter.string(from: NSNumber(value: roundToWholeHryvnia(max(0, value))))
-            ?? String(format: "%.0f", max(0, value))
-        return "\(amount) ₴"
     }
 
     private func buildDistribution(
         input: StartOnboardingInput,
         settings: BudgetSettings,
         categoryPoolAvailableByID: [UUID: Double],
+        categoryReserveAvailableByID: [UUID: Double],
         allocatedBySubcategoryID: [UUID: Double],
         lastIncomeToBankByCategoryID: [UUID: Double],
         lastBankAutoDistributedBySubcategoryID: [UUID: Double],
@@ -659,7 +547,8 @@ struct StartOnboardingBuilder {
             let poolAvailableAmount = category.budgetBehavior == .sharedPool
                 ? categoryPoolAvailableByID[category.id, default: 0]
                 : 0
-            let categoryAllocatedAmount = cardAllocatedAmount + poolAvailableAmount
+            let reserveAvailableAmount = categoryReserveAvailableByID[category.id, default: 0]
+            let categoryAllocatedAmount = cardAllocatedAmount + poolAvailableAmount + reserveAvailableAmount
 
             let subcategoryAllocations: [SubcategoryAllocation] = category.subcategories.map { subcategory in
                 let allocated = allocatedBySubcategoryID[subcategory.id, default: 0]
@@ -672,6 +561,7 @@ struct StartOnboardingBuilder {
                     name: subcategory.name,
                     isSystem: subcategory.isSystem,
                     isRequired: subcategory.isRequired,
+                    isVisible: subcategory.isVisible,
                     systemKey: subcategory.systemKey,
                     iconName: subcategory.iconName,
                     basePercentage: subcategory.percentage,
@@ -701,19 +591,18 @@ struct StartOnboardingBuilder {
             let cardRemainingAmount = subcategoryAllocations
                 .filter(\.participatesInAutomaticAllocation)
                 .reduce(0) { $0 + $1.remainingAmount }
-            let reservedAmount = subcategoryAllocations
-                .filter { $0.moneyBehavior == .reservedExpense }
-                .reduce(0) { $0 + $1.remainingAmount }
+            let reservedAmount = reserveAvailableAmount
             let spentAmount = subcategoryAllocations
                 .filter(\.participatesInAutomaticAllocation)
                 .reduce(0) { $0 + $1.spentAmount }
-            let remainingAmount = poolAvailableAmount + cardRemainingAmount
+            let remainingAmount = poolAvailableAmount + reserveAvailableAmount + cardRemainingAmount
 
             return CategoryAllocation(
                 id: category.id,
                 type: category.type,
                 percentage: category.percentage,
                 budgetBehavior: category.budgetBehavior,
+                reserveSystemKey: category.reserve?.systemKey,
                 allocatedAmount: roundToWholeHryvnia(categoryAllocatedAmount),
                 availableAmount: roundToWholeHryvnia(
                     category.budgetBehavior == .sharedPool
@@ -757,10 +646,6 @@ struct StartOnboardingBuilder {
         )
     }
 
-    private func roundToCents(_ value: Double) -> Double {
-        (value * 100).rounded() / 100
-    }
-
     private func roundToWholeHryvnia(_ value: Double) -> Double {
         value.rounded()
     }
@@ -768,6 +653,7 @@ struct StartOnboardingBuilder {
     private func roundInitialFormationMoney(
         settings: BudgetSettings,
         categoryPoolAvailableByID: inout [UUID: Double],
+        categoryReserveAvailableByID: inout [UUID: Double],
         allocatedBySubcategoryID: inout [UUID: Double],
         bankBalance: inout Double,
         lastIncomeToBankByCategoryID: inout [UUID: Double],
@@ -775,15 +661,18 @@ struct StartOnboardingBuilder {
     ) {
         let allocationTotalBefore = allocatedBySubcategoryID.values.reduce(0, +)
             + categoryPoolAvailableByID.values.reduce(0, +)
+            + categoryReserveAvailableByID.values.reduce(0, +)
 
         InitialFormationMoneyRounder.roundAllocations(
             settings: settings,
             allocations: &allocatedBySubcategoryID
         )
         categoryPoolAvailableByID = categoryPoolAvailableByID.mapValues(roundToWholeHryvnia)
+        categoryReserveAvailableByID = categoryReserveAvailableByID.mapValues(roundToWholeHryvnia)
 
         let allocationTotalAfter = allocatedBySubcategoryID.values.reduce(0, +)
             + categoryPoolAvailableByID.values.reduce(0, +)
+            + categoryReserveAvailableByID.values.reduce(0, +)
         bankBalance = roundToWholeHryvnia(max(0, bankBalance + allocationTotalBefore - allocationTotalAfter))
         lastIncomeToBankByCategoryID = lastIncomeToBankByCategoryID.mapValues(roundToWholeHryvnia)
         lastBankAutoDistributedBySubcategoryID = lastBankAutoDistributedBySubcategoryID.mapValues(roundToWholeHryvnia)
@@ -804,7 +693,4 @@ struct StartOnboardingBuilder {
         allocatedBySubcategoryID[currencyCard.id] = roundToWholeHryvnia(input.foreignCurrencyAmount)
     }
 
-    private var mandatoryLivingSystemKeys: Set<SystemSubcategoryKey> {
-        [.housing, .food, .health, .hygiene, .children, .animals, .transport, .credit]
-    }
 }
