@@ -93,86 +93,69 @@ final class CardAmountIndicatorTests: XCTestCase {
 }
 
 final class CategoryBudgetIndicatorMetricsTests: XCTestCase {
-    func testHousingHintIsPartOfAvailableMoneyNotAdditionalBudget() {
-        let metrics = CategoryBudgetIndicatorMetrics(
-            availableAmount: 50_000,
-            housingPlannedAmount: 20_000,
-            spentAmount: 5_000
-        )
-
-        XCTAssertEqual(metrics.totalAmount, 55_000, accuracy: 0.0001)
-        XCTAssertEqual(metrics.availableFraction, 30.0 / 55.0, accuracy: 0.0001)
-        XCTAssertEqual(metrics.housingHintFraction, 20.0 / 55.0, accuracy: 0.0001)
+    func testRemainingFractionUsesAvailableBalanceAndSpending() {
+        let metrics = CategoryBudgetIndicatorMetrics(availableAmount: 50_000, spentAmount: 5_000)
+        XCTAssertEqual(metrics.availableAmount, 50_000)
+        XCTAssertEqual(metrics.spentAmount, 5_000)
+        XCTAssertEqual(metrics.totalAmount, 55_000)
         XCTAssertEqual(metrics.remainingFraction, 50.0 / 55.0, accuracy: 0.0001)
     }
 
-    func testHintIsClippedToRemainingBalanceWithoutChangingIt() {
-        let metrics = CategoryBudgetIndicatorMetrics(
-            availableAmount: 5_000, housingPlannedAmount: 20_000, spentAmount: 50_000
-        )
-        XCTAssertEqual(metrics.availableAmount, 5_000)
+    func testUnspentBudgetFillsEntireBar() {
+        let metrics = CategoryBudgetIndicatorMetrics(availableAmount: 55_000, spentAmount: 0)
         XCTAssertEqual(metrics.totalAmount, 55_000)
-        XCTAssertEqual(metrics.housingHintAmount, 5_000)
-        XCTAssertEqual(metrics.availableFraction + metrics.housingHintFraction, metrics.remainingFraction, accuracy: 0.0001)
-        let empty = CategoryBudgetIndicatorMetrics(
-            availableAmount: 0, housingPlannedAmount: 20_000, spentAmount: 55_000
-        )
-        XCTAssertEqual(empty.housingHintFraction, 0)
+        XCTAssertEqual(metrics.remainingFraction, 1)
     }
 
-    func testHousingExpenseConsumesYellowHintFirst() {
-        let metrics = CategoryBudgetIndicatorMetrics(
-            availableAmount: 35_000,
-            housingPlannedAmount: 20_000,
-            spentAmount: 20_000,
-            housingSpentAmount: 20_000
-        )
-
-        XCTAssertEqual(metrics.housingHintAmount, 0)
-        XCTAssertEqual(metrics.availableFraction, 35.0 / 55.0, accuracy: 0.0001)
-        XCTAssertEqual(metrics.remainingFraction, 35.0 / 55.0, accuracy: 0.0001)
+    func testFullySpentBudgetHasEmptyBar() {
+        let metrics = CategoryBudgetIndicatorMetrics(availableAmount: 0, spentAmount: 55_000)
+        XCTAssertEqual(metrics.totalAmount, 55_000)
+        XCTAssertEqual(metrics.remainingFraction, 0)
     }
 
-    func testOtherExpenseConsumesOrdinaryPartBeforeYellowHint() {
-        let metrics = CategoryBudgetIndicatorMetrics(
-            availableAmount: 35_000,
-            housingPlannedAmount: 20_000,
-            spentAmount: 20_000,
-            housingSpentAmount: 0
-        )
-
-        XCTAssertEqual(metrics.housingHintAmount, 20_000)
-        XCTAssertEqual(metrics.availableFraction, 15.0 / 55.0, accuracy: 0.0001)
-        XCTAssertEqual(metrics.housingHintFraction, 20.0 / 55.0, accuracy: 0.0001)
+    func testZeroBudgetDoesNotDivideByZero() {
+        let metrics = CategoryBudgetIndicatorMetrics(availableAmount: 0, spentAmount: 0)
+        XCTAssertEqual(metrics.totalAmount, 0)
+        XCTAssertEqual(metrics.remainingFraction, 0)
+        XCTAssertTrue(metrics.remainingFraction.isFinite)
     }
 
-    func testMixedExpensesRespectBothVisualPriorities() {
-        let metrics = CategoryBudgetIndicatorMetrics(
-            availableAmount: 5_000,
-            housingPlannedAmount: 20_000,
-            spentAmount: 50_000,
-            housingSpentAmount: 10_000
-        )
-
-        XCTAssertEqual(metrics.housingHintAmount, 5_000)
-        XCTAssertEqual(metrics.availableFraction, 0)
-        XCTAssertEqual(
-            metrics.availableFraction + metrics.housingHintFraction,
-            metrics.remainingFraction,
-            accuracy: 0.0001
-        )
+    func testNegativeBalanceDoesNotDrawNegativeWidth() {
+        let metrics = CategoryBudgetIndicatorMetrics(availableAmount: -5_000, spentAmount: 60_000)
+        XCTAssertEqual(metrics.availableAmount, 0)
+        XCTAssertEqual(metrics.spentAmount, 60_000)
+        XCTAssertEqual(metrics.remainingFraction, 0)
     }
 
-    func testSegmentsNormalizeNegativeAmounts() {
-        let metrics = CategoryBudgetIndicatorMetrics(
-            availableAmount: -10,
-            housingPlannedAmount: -20,
-            spentAmount: -30
-        )
+    func testNegativeSpendingIsClampedForDisplay() {
+        let metrics = CategoryBudgetIndicatorMetrics(availableAmount: 50, spentAmount: -30)
+        XCTAssertEqual(metrics.spentAmount, 0)
+        XCTAssertEqual(metrics.totalAmount, 50)
+        XCTAssertEqual(metrics.remainingFraction, 1)
+    }
 
-        XCTAssertEqual(metrics.totalAmount, 0, accuracy: 0.0001)
-        XCTAssertEqual(metrics.availableFraction, 0, accuracy: 0.0001)
-        XCTAssertEqual(metrics.housingHintFraction, 0, accuracy: 0.0001)
-        XCTAssertEqual(metrics.remainingFraction, 0, accuracy: 0.0001)
+    func testHousingPlanAffectsCardWarningButNotBudgetBar() throws {
+        var state = AppBudgetState(
+            currencyCode: "UAH", period: BudgetPeriod(year: 2026, month: 9),
+            essentials: SharedCategoryBudgetState(
+                kind: .essentials, allocationPercentage: 55, availableAmount: 39_000,
+                cards: [ExpenseCardState(kind: .housing, name: "Проживание",
+                    iconName: "house", periodSpentAmount: 11_000)]
+            ),
+            wants: SharedCategoryBudgetState(kind: .wants, allocationPercentage: 20, cards: []),
+            finance: FinanceBudgetState(allocationPercentage: 25)
+        )
+        for (plan, expected) in [(10_000.0, CardAmountIndicator.Status.positive),
+                                 (9_000.0, CardAmountIndicator.Status.warning)] {
+            state.essentials.housingPlannedAmount = plan
+            let category = try XCTUnwrap(AppBudgetPresentationAdapter.distribution(from: state)
+                .categoryAllocations.first { $0.type == .essentials })
+            let card = try XCTUnwrap(category.subcategoryAllocations.first)
+            let metrics = CategoryBudgetIndicatorMetrics(category: category)
+            XCTAssertEqual(category.housingPlannedAmount, plan)
+            XCTAssertEqual(metrics.totalAmount, 50_000)
+            XCTAssertEqual(metrics.remainingFraction, 0.78, accuracy: 0.0001)
+            XCTAssertEqual(CardAmountIndicator.status(for: card, in: category), expected)
+        }
     }
 }

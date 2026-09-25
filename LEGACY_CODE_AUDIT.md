@@ -110,6 +110,13 @@ addCustomSubcategory перенесён в AppBudgetViewModel: только ка
 
 ## 4. Расчёт жёлтой части полосы — удалить, сумму жилья сохранить
 
+**Статус: реализовано.** Удалены housingHintAmount, housingHintFraction,
+availableFraction и расчёт очередности расходования сегментов. Метрики полосы
+используют только остаток и расходы; сумма жилья больше не передаётся в них.
+Данные housingPlannedAmount, формула подушки и CardAmountIndicator сохранены.
+Тесты сегментов заменены проверками текущей полосы и независимости её геометрии
+от суммы жилья; отдельно проверен сохранённый цветовой порог проживания.
+
 **Файл:** `App/Views/Categories/Components/CategoryBudgetIndicatorView.swift:3`.
 
 CategoryBudgetIndicatorMetrics всё ещё считает housingHintAmount,

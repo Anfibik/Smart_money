@@ -2,66 +2,25 @@ import SwiftUI
 
 struct CategoryBudgetIndicatorMetrics: Equatable {
     let availableAmount: Double
-    let housingHintAmount: Double
     let spentAmount: Double
     let totalAmount: Double
 
-    init(
-        availableAmount: Double,
-        housingPlannedAmount: Double,
-        spentAmount: Double,
-        housingSpentAmount: Double = 0
-    ) {
-        let available = max(0, availableAmount)
-        let spent = max(0, spentAmount)
-        let housingSpent = min(spent, max(0, housingSpentAmount))
-        let otherSpent = max(0, spent - housingSpent)
-        let initialTotal = available + spent
-        let initialHousingHint = min(max(0, housingPlannedAmount), initialTotal)
-        let initialOrdinaryAmount = max(0, initialTotal - initialHousingHint)
-
-        // Проживание визуально расходует жёлтую часть первым.
-        let housingFromHint = min(initialHousingHint, housingSpent)
-        let housingFromOrdinary = max(0, housingSpent - housingFromHint)
-        let ordinaryAfterHousing = max(0, initialOrdinaryAmount - housingFromOrdinary)
-
-        // Любая другая карточка расходует жёлтую часть последней.
-        let otherFromOrdinary = min(ordinaryAfterHousing, otherSpent)
-        let otherFromHint = max(0, otherSpent - otherFromOrdinary)
-
-        self.availableAmount = available
-        self.housingHintAmount = max(
-            0,
-            initialHousingHint - housingFromHint - otherFromHint
-        )
-        self.spentAmount = spent
+    init(availableAmount: Double, spentAmount: Double) {
+        self.availableAmount = max(0, availableAmount)
+        self.spentAmount = max(0, spentAmount)
         totalAmount = self.availableAmount + self.spentAmount
     }
 
     init(category: CategoryAllocation) {
         self.init(
             availableAmount: category.remainingAmount,
-            housingPlannedAmount: category.housingPlannedAmount,
-            spentAmount: category.monthlyExpenseAmount,
-            housingSpentAmount: category.subcategoryAllocations
-                .first(where: { $0.systemKey == .housing })?
-                .monthlyExpenseAmount ?? 0
+            spentAmount: category.monthlyExpenseAmount
         )
     }
 
     var remainingFraction: Double {
         guard totalAmount > 0 else { return 0 }
         return min(1, availableAmount / totalAmount)
-    }
-
-    var availableFraction: Double {
-        guard totalAmount > 0 else { return 0 }
-        return min(1, max(0, availableAmount - housingHintAmount) / totalAmount)
-    }
-
-    var housingHintFraction: Double {
-        guard totalAmount > 0 else { return 0 }
-        return min(1, housingHintAmount / totalAmount)
     }
 }
 
