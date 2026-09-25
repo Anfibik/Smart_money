@@ -232,7 +232,7 @@ final class OnboardingBudgetStateTests: XCTestCase {
         XCTAssertEqual(currency.balanceAmount, 0)
         XCTAssertEqual(currency.currencyCode, "USD")
         let vm = AppBudgetViewModel(store: BudgetTestStore(state: state))
-        vm.deleteSubcategory(categoryType: .savings, subcategoryID: currency.id)
+        XCTAssertThrowsError(try vm.removeExpenseCard(category: .essentials, id: currency.id))
         XCTAssertEqual(vm.state, state)
     }
 

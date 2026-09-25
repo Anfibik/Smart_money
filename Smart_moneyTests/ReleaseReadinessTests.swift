@@ -62,8 +62,7 @@ final class ReleaseReadinessTests: XCTestCase {
 
     func testCustomSpendingCardIsDeletedImmediatelyWithoutChangingPastReports() throws {
         let model = try model()
-        let id = try model.addCustomSubcategory(categoryType: .wants, name: "Проверка", iconName: "star",
-            percentage: 0, minLimit: 0, maxLimit: 0, priority: .low).get()
+        let id = try model.addCustomSubcategory(categoryType: .wants, name: "Проверка", iconName: "star")
         try model.registerExpense(category: .wants, cardID: id, amount: 1_000,
             for: september, createdAt: date(9, 30))
         let balance = model.state?.domesticRemainingAmount
@@ -252,6 +251,29 @@ final class ReleaseReadinessTests: XCTestCase {
         XCTAssertTrue(success)
         XCTAssertFalse(manager.createdOnMainThread)
         XCTAssertEqual(store.load(), state)
+    }
+
+    func testCustomCardIsPublishedOnlyAfterSuccessfulAsyncSave() async throws {
+        let store = GateStore()
+        let model = try model(store: store)
+        let before = model.state
+        store.suspendsAsyncWrites = true
+        let task = Task {
+            try await model.performSavedAction(now: date(9, 15)) {
+                _ = try model.addCustomSubcategory(categoryType: .wants, name: "Проверка", iconName: "star")
+            }
+        }
+        await waitForSave(store)
+        XCTAssertEqual(model.state, before)
+        XCTAssertThrowsError(try model.addCustomSubcategory(categoryType: .wants, name: "Дубликат", iconName: "star")) {
+            XCTAssertEqual($0 as? AppBudgetViewModelError, .operationInProgress)
+        }
+        store.finish(success: true)
+        try await task.value
+        XCTAssertEqual(model.state?.wants.cards.count, (before?.wants.cards.count ?? 0) + 1)
+        XCTAssertEqual(model.state?.wants.cards.last?.name, "Проверка")
+        XCTAssertEqual(model.state?.domesticRemainingAmount, before?.domesticRemainingAmount)
+        XCTAssertEqual(model.state, store.saved)
     }
 
     private func waitForSave(_ store: GateStore) async {

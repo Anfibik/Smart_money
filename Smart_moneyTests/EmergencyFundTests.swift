@@ -124,7 +124,7 @@ final class EmergencyFundTests: XCTestCase {
         XCTAssertEqual(vm.state, before)
     }
 
-    func testSettingsRejectInvalidTargetsAndOldSettingsCannotModifyFinance() throws {
+    func testSettingsRejectInvalidTargetsAndExpenseCommandsCannotModifyFinance() throws {
         let vm = AppBudgetViewModel(store: BudgetTestStore(state: makeState(balance: 100, target: 100)))
         let before = try XCTUnwrap(vm.state)
         let id = try XCTUnwrap(before.finance.emergencyFund?.id)
@@ -132,9 +132,9 @@ final class EmergencyFundTests: XCTestCase {
             XCTAssertThrowsError(try vm.updateEmergencyFund(accountID: id, iconName: "star", targetAmount: target))
         }
         XCTAssertThrowsError(try vm.updateEmergencyFund(accountID: id, iconName: " ", targetAmount: 20))
-        vm.updateSubcategory(categoryType: .savings, subcategoryID: id, name: "Changed",
-            iconName: "star", percentage: 100, minLimit: 1, maxLimit: 1, priority: .low)
-        vm.deleteSubcategory(categoryType: .savings, subcategoryID: id)
+        XCTAssertThrowsError(try vm.updateExpenseCard(category: .essentials, id: id, name: "Changed",
+            icon: "star"))
+        XCTAssertThrowsError(try vm.removeExpenseCard(category: .essentials, id: id))
         XCTAssertEqual(vm.state, before)
     }
 

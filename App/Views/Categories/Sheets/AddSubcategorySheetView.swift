@@ -36,7 +36,7 @@ struct AddSubcategorySheetView: View {
                                 do {
                                     try await model.performSavedAction {
                                         _ = try model.addCustomSubcategory(categoryType: target.type, name: name,
-                                            iconName: icon, percentage: 0, minLimit: 0, maxLimit: 0, priority: .low).get()
+                                            iconName: icon)
                                     }
                                     dismiss()
                                 } catch { model.showOperationError(error) }

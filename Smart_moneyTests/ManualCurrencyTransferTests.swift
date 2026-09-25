@@ -98,11 +98,10 @@ final class ManualCurrencyTransferTests: XCTestCase {
         try viewModel.performFinanceOperation(.depositCurrency(accountID: currencyCardID, amount: 100), for: BudgetPeriod(date: Date()))
         let historyCountBeforeExpense = viewModel.historyEvents.count
 
-        viewModel.addExpense(
-            categoryType: .savings,
-            subcategoryID: goalCardID,
-            amount: 50
-        )
+        XCTAssertThrowsError(try viewModel.registerExpense(
+            category: .essentials,
+            cardID: goalCardID,
+            amount: 50, for: BudgetPeriod(date: Date())))
 
         XCTAssertEqual(viewModel.historyEvents.count, historyCountBeforeExpense)
         XCTAssertEqual(

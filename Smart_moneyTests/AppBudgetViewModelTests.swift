@@ -5,12 +5,40 @@ import XCTest
 final class AppBudgetViewModelTests: XCTestCase {
     private let period = BudgetPeriod(year: 2026, month: 9)
 
+    func testCustomCardCreationFailureKeepsStateAndCanRetry() throws {
+        let store = MemoryStore()
+        store.loadResult = .init(state: makeTestBudgetState(), status: .loaded)
+        let model = AppBudgetViewModel(store: store)
+        let before = model.state
+        store.acceptsWrites = false
+        XCTAssertThrowsError(try model.addCustomSubcategory(categoryType: .wants, name: "Тест", iconName: "star")) {
+            XCTAssertEqual($0 as? AppBudgetViewModelError, .saveFailed)
+        }
+        XCTAssertEqual(model.state, before)
+        store.acceptsWrites = true
+        let id = try model.addCustomSubcategory(categoryType: .wants, name: "  Тест  ", iconName: "star")
+        XCTAssertEqual(model.state?.wants.cards.filter { $0.id == id }.count, 1)
+        XCTAssertEqual(model.state?.wants.cards.last?.name, "Тест")
+        XCTAssertEqual(model.state?.domesticRemainingAmount, before?.domesticRemainingAmount)
+        XCTAssertEqual(model.state?.history, before?.history)
+        XCTAssertEqual(model.state, store.savedState)
+    }
+
+    func testCustomCardCreationRejectsUnloadedBudget() {
+        let store = MemoryStore()
+        let model = AppBudgetViewModel(store: store)
+        XCTAssertThrowsError(try model.addCustomSubcategory(categoryType: .wants, name: "Тест", iconName: "star")) {
+            XCTAssertEqual($0 as? AppBudgetViewModelError, .budgetNotLoaded)
+        }
+        XCTAssertNil(model.state)
+        XCTAssertEqual(store.saveCalls, 0)
+    }
+
     func testCustomCardCreationAndVisibilityDoNotRequireCoverage() throws {
         let initial = makeTestBudgetState()
         let store = BudgetTestStore(state: initial)
         let model = AppBudgetViewModel(store: store)
-        let id = try model.addCustomSubcategory(categoryType: .wants, name: "Тест", iconName: "star",
-            percentage: 0, minLimit: 0, maxLimit: 0, priority: .low).get()
+        let id = try model.addCustomSubcategory(categoryType: .wants, name: "Тест", iconName: "star")
         XCTAssertTrue(model.expenseCards(in: .wants, visible: true).contains { $0.id == id })
         try model.setExpenseCardVisibility(false, cardID: id, in: .wants)
         XCTAssertTrue(model.expenseCards(in: .wants, visible: false).contains { $0.id == id })
@@ -20,15 +48,13 @@ final class AppBudgetViewModelTests: XCTestCase {
         XCTAssertEqual(model.state?.history, initial.history)
         for category in [ExpenseCategoryType.essentials, .savings] {
             let before = model.state
-            XCTAssertThrowsError(try model.addCustomSubcategory(categoryType: category, name: "Тест", iconName: "star",
-                percentage: 0, minLimit: 0, maxLimit: 0, priority: .low).get()) {
+            XCTAssertThrowsError(try model.addCustomSubcategory(categoryType: category, name: "Тест", iconName: "star")) {
                 XCTAssertEqual($0 as? AddSubcategoryError, .categoryIsFixed)
             }
             XCTAssertEqual(model.state, before)
         }
         let before = model.state
-        XCTAssertThrowsError(try model.addCustomSubcategory(categoryType: .wants, name: "  ", iconName: "star",
-            percentage: 0, minLimit: 0, maxLimit: 0, priority: .low).get()) {
+        XCTAssertThrowsError(try model.addCustomSubcategory(categoryType: .wants, name: "  ", iconName: "star")) {
             XCTAssertEqual($0 as? AddSubcategoryError, .invalidParameters)
         }
         XCTAssertEqual(model.state, before)
@@ -631,12 +657,11 @@ final class AppBudgetViewModelTests: XCTestCase {
         let food = try XCTUnwrap(
             viewModel.state?.essentials.cards.first { $0.kind == .food }
         )
-        viewModel.addIncome(1_000)
-        viewModel.addExpense(
-            categoryType: .essentials,
-            subcategoryID: food.id,
-            amount: 100
-        )
+        try viewModel.addIncome(1_000, for: BudgetPeriod(date: Date()))
+        try viewModel.registerExpense(
+            category: .essentials,
+            cardID: food.id,
+            amount: 100, for: BudgetPeriod(date: Date()))
 
         XCTAssertEqual(viewModel.historyEvents.map(\.type), [.expense, .income, .income])
         XCTAssertEqual(viewModel.distribution.income, 101_000)
@@ -698,12 +723,12 @@ final class AppBudgetViewModelTests: XCTestCase {
             AppBudgetIncomeAllocation(category: .finance, amount: 250))
     }
 
-    func testOldCardSettingsCannotDeleteFinancialAccounts() throws {
+    func testExpenseCardRemovalCannotDeleteFinancialAccounts() throws {
         var initial = makeTestBudgetState()
         let account = FinanceAccountState(kind: .savings, name: "Накопления", iconName: "banknote", balanceAmount: 999)
         initial.finance.accounts = [account]
         let viewModel = AppBudgetViewModel(store: BudgetTestStore(state: initial))
-        viewModel.deleteSubcategory(categoryType: .savings, subcategoryID: account.id)
+        XCTAssertThrowsError(try viewModel.removeExpenseCard(category: .essentials, id: account.id))
         let state = try XCTUnwrap(viewModel.state)
         XCTAssertEqual(state, initial)
     }
@@ -730,19 +755,11 @@ final class AppBudgetViewModelTests: XCTestCase {
             for: initial.period
         ))
 
-        let result = viewModel.addCustomSubcategory(
+        XCTAssertThrowsError(try viewModel.addCustomSubcategory(
             categoryType: .savings,
             name: "Проект",
-            iconName: "star",
-            percentage: 10,
-            minLimit: 0,
-            maxLimit: 0,
-            priority: .medium
-        )
-        if case .failure(.categoryIsFixed) = result {
-            // Ожидаемая защита фиксированного каталога финансов.
-        } else {
-            XCTFail("Финансы не должны принимать произвольные карточки")
+            iconName: "star")) {
+            XCTAssertEqual($0 as? AddSubcategoryError, .categoryIsFixed)
         }
     }
 

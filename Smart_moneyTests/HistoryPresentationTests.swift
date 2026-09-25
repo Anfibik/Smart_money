@@ -221,13 +221,12 @@ final class HistoryPresentationTests: XCTestCase {
         let viewModel = makeViewModel()
         let before = try XCTUnwrap(viewModel.state)
         let targetID = try XCTUnwrap(before.finance.accounts.first?.id)
-        XCTAssertFalse(viewModel.addExpenseWithAutomaticForcedCoverage(
-            categoryType: .savings, subcategoryID: targetID, amount: 100
-        ))
-        XCTAssertFalse(viewModel.addExpenseWithManualForcedCoverage(
-            categoryType: .savings, subcategoryID: targetID, amount: 100, allocations: [:]
-        ))
-        viewModel.addExpense(categoryType: .savings, subcategoryID: targetID, amount: 100)
+        for category in [SharedExpenseCategoryKind.essentials, .wants] {
+            XCTAssertThrowsError(try viewModel.registerExpense(
+                category: category, cardID: targetID, amount: 100, for: before.period)) {
+                XCTAssertEqual($0 as? CoreBudgetEngineError, .cardNotFound)
+            }
+        }
         XCTAssertEqual(viewModel.state, before)
         XCTAssertTrue(viewModel.historyEntries.isEmpty)
     }
@@ -237,9 +236,8 @@ final class HistoryPresentationTests: XCTestCase {
         state.essentials.availableAmount = 1_000
         let viewModel = AppBudgetViewModel(store: BudgetTestStore(state: state))
         let cardID = try XCTUnwrap(state.essentials.cards.first?.id)
-        XCTAssertTrue(viewModel.addExpenseWithAutomaticForcedCoverage(
-            categoryType: .essentials, subcategoryID: cardID, amount: 500
-        ))
+        XCTAssertNoThrow(try viewModel.registerExpense(
+            category: .essentials, cardID: cardID, amount: 500, for: BudgetPeriod(date: Date())))
         let entries = BudgetHistoryPresentation.entries(from: viewModel.historyEvents)
         XCTAssertEqual(entries.count, 1)
         XCTAssertFalse(try XCTUnwrap(entries.first).hasInternalMovements)

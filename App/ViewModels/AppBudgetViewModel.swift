@@ -564,8 +564,16 @@ final class AppBudgetViewModel: ObservableObject {
         state = updatedState
     }
 
-    func commitPresentationState(_ updatedState: AppBudgetState) throws {
-        try commit(updatedState)
+    @discardableResult
+    func addCustomSubcategory(categoryType: ExpenseCategoryType, name: String, iconName: String) throws -> UUID {
+        guard var updated = state else { throw AppBudgetViewModelError.budgetNotLoaded }
+        let normalizedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !normalizedName.isEmpty else { throw AddSubcategoryError.invalidParameters }
+        guard categoryType == .wants else { throw AddSubcategoryError.categoryIsFixed }
+        let card = ExpenseCardState(kind: .custom, name: normalizedName, iconName: iconName)
+        updated.wants.cards.append(card)
+        try commit(updated)
+        return card.id
     }
 
     private func financeHistoryOperation(

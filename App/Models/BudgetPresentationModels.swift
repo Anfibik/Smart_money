@@ -5,7 +5,6 @@ import Foundation
 enum AddSubcategoryError: String, Error, Identifiable {
     case invalidParameters
     case categoryIsFixed
-    case invariantViolation
 
     var id: String { rawValue }
 
@@ -14,9 +13,7 @@ enum AddSubcategoryError: String, Error, Identifiable {
         case .invalidParameters:
             return "Проверьте название карточки."
         case .categoryIsFixed:
-            return "Состав категории «Основные» фиксирован."
-        case .invariantViolation:
-            return "Операция отменена, потому что могла нарушить денежный баланс."
+            return "Пользовательские карточки можно добавлять только в «Желаемые»."
         }
     }
 }

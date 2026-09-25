@@ -75,23 +75,20 @@ final class CurrentBudgetModelContractTests: XCTestCase {
         let housingID = try subcategoryID(.housing, in: viewModel)
         let shoppingID = try subcategoryID(.shopping, in: viewModel)
 
-        XCTAssertTrue(viewModel.addExpenseWithAutomaticForcedCoverage(
-            categoryType: .essentials,
-            subcategoryID: foodID,
-            amount: 7_000
-        ))
-        XCTAssertTrue(viewModel.addExpenseWithAutomaticForcedCoverage(
-            categoryType: .essentials,
-            subcategoryID: housingID,
-            amount: 22_000
-        ))
-        XCTAssertTrue(viewModel.addExpenseWithAutomaticForcedCoverage(
-            categoryType: .wants,
-            subcategoryID: shoppingID,
-            amount: 3_000
-        ))
+        XCTAssertNoThrow(try viewModel.registerExpense(
+            category: .essentials,
+            cardID: foodID,
+            amount: 7_000, for: BudgetPeriod(date: Date())))
+        XCTAssertNoThrow(try viewModel.registerExpense(
+            category: .essentials,
+            cardID: housingID,
+            amount: 22_000, for: BudgetPeriod(date: Date())))
+        XCTAssertNoThrow(try viewModel.registerExpense(
+            category: .wants,
+            cardID: shoppingID,
+            amount: 3_000, for: BudgetPeriod(date: Date())))
 
-        viewModel.addIncome(40_000)
+        try viewModel.addIncome(40_000, for: BudgetPeriod(date: Date()))
 
         let incomeEvent = try XCTUnwrap(viewModel.historyEvents.first { $0.type == .income })
         XCTAssertEqual(

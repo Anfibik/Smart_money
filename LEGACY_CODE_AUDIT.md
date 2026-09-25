@@ -78,6 +78,16 @@ CategoryAccordionView передаёт стратегию, но onPay игнор
 
 ## 3. Команды старого адаптера — перевести тесты на действующий API
 
+**Статус: реализовано.** Из адаптера удалены команды расходов и дохода без
+явного периода, update/deleteSubcategory, команды рекомендаций и их помощники.
+Адаптер больше не записывает состояние; commitPresentationState удалён.
+Тесты вызывают registerExpense, updateExpenseCard, removeExpenseCard,
+setExpenseCardVisibility и expenseCards — как текущий интерфейс.
+addCustomSubcategory перенесён в AppBudgetViewModel: только категория, название,
+иконка; throws вместо Result, настоящие ошибки записи не маскируются.
+Дополнительные проверки: отсутствие бюджета, отказ записи с повторной попыткой,
+публикация после асинхронного сохранения и блокировка повторного создания.
+
 **Файл:** `AppBudgetPresentationAdapter.swift:442–763`.
 
 - `addExpenseWithAutomaticForcedCoverage`, `addExpenseWithManualForcedCoverage`,

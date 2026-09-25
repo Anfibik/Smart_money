@@ -160,12 +160,10 @@ final class CurrentBudgetModelIntegrationTests: XCTestCase {
         let viewModel = makePoolViewModel()
         let foodID = try subcategoryID(.food, in: viewModel)
 
-        XCTAssertTrue(
-            viewModel.addExpenseWithAutomaticForcedCoverage(
-                categoryType: .essentials,
-                subcategoryID: foodID,
-                amount: 5_000
-            )
+        XCTAssertNoThrow(try viewModel.registerExpense(
+                category: .essentials,
+                cardID: foodID,
+                amount: 5_000, for: BudgetPeriod(date: Date()))
         )
 
         let essentials = try category(.essentials, in: viewModel)
@@ -184,9 +182,8 @@ final class CurrentBudgetModelIntegrationTests: XCTestCase {
     func testFoodCanUseEntireEssentialsBalanceDespiteHousingHint() throws {
         let viewModel = makePoolViewModel()
         let foodID = try subcategoryID(.food, in: viewModel)
-        XCTAssertTrue(viewModel.addExpenseWithAutomaticForcedCoverage(
-            categoryType: .essentials, subcategoryID: foodID, amount: 55_000
-        ))
+        XCTAssertNoThrow(try viewModel.registerExpense(
+            category: .essentials, cardID: foodID, amount: 55_000, for: BudgetPeriod(date: Date())))
         let essentials = try category(.essentials, in: viewModel)
         XCTAssertEqual(essentials.availableAmount, 0)
         XCTAssertEqual(essentials.housingPlannedAmount, 20_000)
@@ -197,12 +194,10 @@ final class CurrentBudgetModelIntegrationTests: XCTestCase {
         let viewModel = makePoolViewModel()
         let housingID = try subcategoryID(.housing, in: viewModel)
 
-        XCTAssertTrue(
-            viewModel.addExpenseWithAutomaticForcedCoverage(
-                categoryType: .essentials,
-                subcategoryID: housingID,
-                amount: 22_000
-            )
+        XCTAssertNoThrow(try viewModel.registerExpense(
+                category: .essentials,
+                cardID: housingID,
+                amount: 22_000, for: BudgetPeriod(date: Date()))
         )
 
         let essentials = try category(.essentials, in: viewModel)
@@ -221,12 +216,10 @@ final class CurrentBudgetModelIntegrationTests: XCTestCase {
         let viewModel = makePoolViewModel(capital: 200_000)
         let foodID = try subcategoryID(.food, in: viewModel)
 
-        XCTAssertTrue(
-            viewModel.addExpenseWithAutomaticForcedCoverage(
-                categoryType: .essentials,
-                subcategoryID: foodID,
-                amount: 55_001
-            )
+        XCTAssertNoThrow(try viewModel.registerExpense(
+                category: .essentials,
+                cardID: foodID,
+                amount: 55_001, for: BudgetPeriod(date: Date()))
         )
 
         let essentials = try category(.essentials, in: viewModel)
@@ -238,12 +231,10 @@ final class CurrentBudgetModelIntegrationTests: XCTestCase {
     func testRevertingCategoryPoolExpenseRestoresCategoryAndCard() throws {
         let viewModel = makePoolViewModel()
         let foodID = try subcategoryID(.food, in: viewModel)
-        XCTAssertTrue(
-            viewModel.addExpenseWithAutomaticForcedCoverage(
-                categoryType: .essentials,
-                subcategoryID: foodID,
-                amount: 5_000
-            )
+        XCTAssertNoThrow(try viewModel.registerExpense(
+                category: .essentials,
+                cardID: foodID,
+                amount: 5_000, for: BudgetPeriod(date: Date()))
         )
         let expenseID = try XCTUnwrap(viewModel.historyEvents.first?.id)
 
@@ -264,15 +255,13 @@ final class CurrentBudgetModelIntegrationTests: XCTestCase {
     func testNextIncomeCreditsEntireCategoryShare() throws {
         let viewModel = makePoolViewModel()
         let housingID = try subcategoryID(.housing, in: viewModel)
-        XCTAssertTrue(
-            viewModel.addExpenseWithAutomaticForcedCoverage(
-                categoryType: .essentials,
-                subcategoryID: housingID,
-                amount: 5_000
-            )
+        XCTAssertNoThrow(try viewModel.registerExpense(
+                category: .essentials,
+                cardID: housingID,
+                amount: 5_000, for: BudgetPeriod(date: Date()))
         )
 
-        viewModel.addIncome(100_000)
+        try viewModel.addIncome(100_000, for: BudgetPeriod(date: Date()))
 
         let essentials = try category(.essentials, in: viewModel)
         let housing = try XCTUnwrap(
@@ -291,9 +280,8 @@ final class CurrentBudgetModelIntegrationTests: XCTestCase {
         let preview = StartOnboardingBuilder().buildPreview(input: makePoolInput())
         try viewModel.completeOnboarding(preview, for: BudgetPeriod(date: Date()))
         let foodID = try subcategoryID(.food, in: viewModel)
-        XCTAssertTrue(viewModel.addExpenseWithAutomaticForcedCoverage(
-            categoryType: .essentials, subcategoryID: foodID, amount: 5_000
-        ))
+        XCTAssertNoThrow(try viewModel.registerExpense(
+            category: .essentials, cardID: foodID, amount: 5_000, for: BudgetPeriod(date: Date())))
         viewModel.flushPendingPersistence()
         let restoredViewModel = AppBudgetViewModel(store: AppBudgetStateStore(directoryURL: directory))
 
@@ -310,21 +298,14 @@ final class CurrentBudgetModelIntegrationTests: XCTestCase {
         let viewModel = makePoolViewModel()
         let initialEssentials = try category(.essentials, in: viewModel)
 
-        let result = viewModel.addCustomSubcategory(
+        XCTAssertThrowsError(try viewModel.addCustomSubcategory(
             categoryType: .essentials,
             name: "Кофе",
-            iconName: "cup.and.saucer.fill",
-            percentage: 1,
-            minLimit: 10_000,
-            maxLimit: 20_000,
-            priority: .high,
-            requiresMinimumAmount: true
-        )
+            iconName: "cup.and.saucer.fill")) {
+            XCTAssertEqual($0 as? AddSubcategoryError, .categoryIsFixed)
+        }
 
         let updatedEssentials = try category(.essentials, in: viewModel)
-        guard case .failure(.categoryIsFixed) = result else {
-            return XCTFail("Expected fixed essentials category to reject a custom card")
-        }
         XCTAssertEqual(updatedEssentials.subcategoryAllocations.count, initialEssentials.subcategoryAllocations.count)
         XCTAssertEqual(
             updatedEssentials.availableAmount,
@@ -371,15 +352,10 @@ final class CurrentBudgetModelIntegrationTests: XCTestCase {
         let before = try category(.wants, in: viewModel)
         for index in 0..<105 {
             let id = try viewModel.addCustomSubcategory(
-                categoryType: .wants, name: "Расход \(index)", iconName: "cart.fill",
-                percentage: index == 0 ? 900 : 0, minLimit: 1_000, maxLimit: 2_000,
-                priority: .low, requiresMinimumAmount: true
-            ).get()
-            viewModel.updateSubcategory(
-                categoryType: .wants, subcategoryID: id, name: "Новая \(index)",
-                iconName: "gift.fill", percentage: 0, minLimit: 3_000, maxLimit: 4_000,
-                priority: .low, requiresMinimumAmount: true
-            )
+                categoryType: .wants, name: "Расход \(index)", iconName: "cart.fill")
+            try viewModel.updateExpenseCard(
+                category: .wants, id: id, name: "Новая \(index)",
+                icon: "gift.fill")
             let card = try XCTUnwrap(viewModel.settings.categories.flatMap(\.subcategories).first { $0.id == id })
             XCTAssertEqual(card.name, "Новая \(index)")
             XCTAssertEqual(card.percentage, 0)
@@ -438,7 +414,7 @@ final class CurrentBudgetModelIntegrationTests: XCTestCase {
         XCTAssertEqual(try category(.savings, in: restored), launchedFinances)
         XCTAssertEqual(restored.historyEvents.count, 1)
 
-        restored.addIncome(1_000)
+        try restored.addIncome(1_000, for: BudgetPeriod(date: Date()))
         XCTAssertEqual(try category(.savings, in: restored).subcategoryAllocations
             .first { $0.systemKey == .emergencyFund }?.remainingAmount, 409_350)
     }
@@ -491,9 +467,9 @@ final class CurrentBudgetModelIntegrationTests: XCTestCase {
 
         let viewModel = makeViewModel()
         try! viewModel.completeOnboarding(empty, for: BudgetPeriod(date: Date()))
-        XCTAssertTrue(viewModel.addRecommendedSubcategory(systemKey: .shopping))
-        XCTAssertTrue(viewModel.addRecommendedSubcategory(systemKey: .entertainment))
-        XCTAssertFalse(viewModel.addRecommendedSubcategory(systemKey: .shopping))
+        XCTAssertTrue(try viewModel.setExpenseCardVisibility(true, cardID: subcategoryID(.shopping, in: viewModel), in: .wants))
+        XCTAssertTrue(try viewModel.setExpenseCardVisibility(true, cardID: subcategoryID(.entertainment, in: viewModel), in: .wants))
+        XCTAssertFalse(try viewModel.setExpenseCardVisibility(true, cardID: subcategoryID(.shopping, in: viewModel), in: .wants))
         XCTAssertEqual(try category(.wants, in: viewModel).availableAmount, 20_000)
 
 
@@ -534,15 +510,13 @@ final class CurrentBudgetModelIntegrationTests: XCTestCase {
         XCTAssertEqual(initialHousing.allocatedAmount, 0)
         XCTAssertEqual(initialHousing.spentAmount, 0)
         XCTAssertEqual(try category(.essentials, in: viewModel).reservedAmount, 0)
-        XCTAssertTrue(viewModel.addExpenseWithAutomaticForcedCoverage(
-            categoryType: .essentials, subcategoryID: household.id, amount: 500
-        ))
+        XCTAssertNoThrow(try viewModel.registerExpense(
+            category: .essentials, cardID: household.id, amount: 500, for: BudgetPeriod(date: Date())))
         XCTAssertEqual(try category(.essentials, in: viewModel).availableAmount, 54_500)
         XCTAssertEqual(try category(.essentials, in: viewModel).reservedAmount, 0)
 
-        XCTAssertTrue(viewModel.addExpenseWithAutomaticForcedCoverage(
-            categoryType: .essentials, subcategoryID: housing.id, amount: 7_500
-        ))
+        XCTAssertNoThrow(try viewModel.registerExpense(
+            category: .essentials, cardID: housing.id, amount: 7_500, for: BudgetPeriod(date: Date())))
         let afterHousingExpense = try category(.essentials, in: viewModel)
         let housingAfterExpense = try XCTUnwrap(
             afterHousingExpense.subcategoryAllocations.first { $0.id == housing.id }
@@ -563,9 +537,8 @@ final class CurrentBudgetModelIntegrationTests: XCTestCase {
         XCTAssertEqual(afterRevert.reservedAmount, 0)
         XCTAssertEqual(housingAfterRevert.allocatedAmount, 0)
         XCTAssertEqual(housingAfterRevert.spentAmount, 0)
-        XCTAssertTrue(viewModel.addExpenseWithAutomaticForcedCoverage(
-            categoryType: .essentials, subcategoryID: household.id, amount: 54_501
-        ))
+        XCTAssertNoThrow(try viewModel.registerExpense(
+            category: .essentials, cardID: household.id, amount: 54_501, for: BudgetPeriod(date: Date())))
     }
 
     func testPartnerAndIncomeChangeEmergencyFundAndFamilyCardName() throws {
@@ -654,14 +627,13 @@ final class CurrentBudgetModelIntegrationTests: XCTestCase {
         let healthID = try XCTUnwrap(
             essentialsBefore.subcategories.first(where: { $0.systemKey == .health })?.id
         )
-        XCTAssertTrue(viewModel.addExpenseWithAutomaticForcedCoverage(
-            categoryType: .essentials,
-            subcategoryID: healthID,
-            amount: 1_250
-        ))
+        XCTAssertNoThrow(try viewModel.registerExpense(
+            category: .essentials,
+            cardID: healthID,
+            amount: 1_250, for: BudgetPeriod(date: Date())))
         let historyCount = viewModel.historyEvents.count
 
-        viewModel.deleteSubcategory(categoryType: .essentials, subcategoryID: healthID)
+        try viewModel.removeExpenseCard(category: .essentials, id: healthID)
 
         let essentialsHidden = try XCTUnwrap(
             viewModel.settings.categories.first(where: { $0.type == .essentials })
@@ -673,11 +645,9 @@ final class CurrentBudgetModelIntegrationTests: XCTestCase {
         XCTAssertEqual(hiddenHealth.spentAmount, 1_250)
         XCTAssertEqual(essentialsHidden.subcategories.count, 9)
         XCTAssertEqual(viewModel.historyEvents.count, historyCount)
-        XCTAssertTrue(viewModel.availableRecommendedCards(for: .essentials).contains {
-            $0.systemKey == .health
-        })
+        XCTAssertTrue(viewModel.expenseCards(in: .essentials, visible: false).contains { AppBudgetPresentationAdapter.systemKey($0.kind) == .health })
 
-        XCTAssertTrue(viewModel.addRecommendedSubcategory(systemKey: .health))
+        XCTAssertTrue(try viewModel.setExpenseCardVisibility(true, cardID: subcategoryID(.health, in: viewModel), in: .essentials))
         let restoredHealth = try XCTUnwrap(
             viewModel.settings.categories
                 .first(where: { $0.type == .essentials })?
@@ -689,8 +659,8 @@ final class CurrentBudgetModelIntegrationTests: XCTestCase {
 
         let housingID = try subcategoryID(.housing, in: viewModel)
         let foodID = try subcategoryID(.food, in: viewModel)
-        viewModel.deleteSubcategory(categoryType: .essentials, subcategoryID: housingID)
-        viewModel.deleteSubcategory(categoryType: .essentials, subcategoryID: foodID)
+        XCTAssertThrowsError(try viewModel.removeExpenseCard(category: .essentials, id: housingID))
+        XCTAssertThrowsError(try viewModel.removeExpenseCard(category: .essentials, id: foodID))
         let essentialsAfterRequiredDelete = try XCTUnwrap(
             viewModel.settings.categories.first(where: { $0.type == .essentials })
         )
@@ -713,16 +683,14 @@ final class CurrentBudgetModelIntegrationTests: XCTestCase {
         )
         let shoppingID = wantsBefore.subcategories[shoppingIndex].id
 
-        XCTAssertTrue(
-            viewModel.addExpenseWithAutomaticForcedCoverage(
-                categoryType: .wants,
-                subcategoryID: shoppingID,
-                amount: 1_250
-            )
+        XCTAssertNoThrow(try viewModel.registerExpense(
+                category: .wants,
+                cardID: shoppingID,
+                amount: 1_250, for: BudgetPeriod(date: Date()))
         )
         let historyCount = viewModel.historyEvents.count
 
-        viewModel.deleteSubcategory(categoryType: .wants, subcategoryID: shoppingID)
+        try viewModel.removeExpenseCard(category: .wants, id: shoppingID)
 
         let wantsHidden = try XCTUnwrap(
             viewModel.settings.categories.first(where: { $0.type == .wants })
@@ -737,11 +705,9 @@ final class CurrentBudgetModelIntegrationTests: XCTestCase {
             shoppingIndex
         )
         XCTAssertEqual(viewModel.historyEvents.count, historyCount)
-        XCTAssertTrue(viewModel.availableRecommendedCards(for: .wants).contains {
-            $0.systemKey == .shopping
-        })
+        XCTAssertTrue(viewModel.expenseCards(in: .wants, visible: false).contains { AppBudgetPresentationAdapter.systemKey($0.kind) == .shopping })
 
-        XCTAssertTrue(viewModel.addRecommendedSubcategory(systemKey: .shopping))
+        XCTAssertTrue(try viewModel.setExpenseCardVisibility(true, cardID: subcategoryID(.shopping, in: viewModel), in: .wants))
         let wantsRestored = try XCTUnwrap(
             viewModel.settings.categories.first(where: { $0.type == .wants })
         )
@@ -758,13 +724,8 @@ final class CurrentBudgetModelIntegrationTests: XCTestCase {
         let customCardID = try viewModel.addCustomSubcategory(
             categoryType: .wants,
             name: "Своя карточка",
-            iconName: "star.fill",
-            percentage: 0,
-            minLimit: 0,
-            maxLimit: 0,
-            priority: .low
-        ).get()
-        viewModel.deleteSubcategory(categoryType: .wants, subcategoryID: customCardID)
+            iconName: "star.fill")
+        try viewModel.removeExpenseCard(category: .wants, id: customCardID)
         XCTAssertFalse(
             viewModel.settings.categories
                 .first(where: { $0.type == .wants })?
