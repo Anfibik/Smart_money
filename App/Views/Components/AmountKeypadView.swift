@@ -6,6 +6,13 @@ struct AmountKeypadView: View {
     let submitTitle: String
     let disabledSubmitTitle: String
     let onSubmit: () -> Void
+    var secondaryTitle: String = "Очистить"
+    var canPerformSecondary: Bool? = nil
+    var onSecondary: (() -> Void)? = nil
+    var submitColor: Color = AppTheme.accent
+    var submitForegroundColor: Color = .white
+    var secondaryColor: Color? = nil
+    var secondaryForegroundColor: Color = .white
 
     private let rows: [[AmountKeypadKey]] = [
         [.digit("1"), .digit("2"), .digit("3")],
@@ -16,6 +23,9 @@ struct AmountKeypadView: View {
 
     var body: some View {
         VStack(spacing: 7) {
+            if !BudgetInputLimit.isValid(CurrencyInputFormatter.value(from: amountInput), allowsNegative: true) {
+                Text(BudgetInputLimit.message).font(.caption).foregroundStyle(.red)
+            }
             ForEach(rows.indices, id: \.self) { rowIndex in
                 HStack(spacing: 7) {
                     ForEach(Array(rows[rowIndex].enumerated()), id: \.offset) { _, key in
@@ -26,22 +36,28 @@ struct AmountKeypadView: View {
 
             HStack(spacing: 7) {
                 Button {
-                    amountInput = ""
+                    if let onSecondary { onSecondary() } else { amountInput = "" }
                 } label: {
-                    Text("Очистить")
+                    Text(secondaryTitle)
                         .font(.caption.weight(.semibold))
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(
+                    isSecondaryEnabled
+                        ? enabledSecondaryForegroundColor
+                        : Color.secondary
+                )
                 .frame(maxWidth: .infinity, minHeight: 52)
-                .background(AppTheme.cardBackground)
+                .background(secondaryBackgroundColor)
                 .overlay {
-                    RoundedRectangle(cornerRadius: 14)
-                        .stroke(Color.secondary.opacity(0.28), lineWidth: 1)
+                    if secondaryColor == nil {
+                        RoundedRectangle(cornerRadius: 14)
+                            .stroke(Color.secondary.opacity(0.28), lineWidth: 1)
+                    }
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 14))
-                .disabled(amountInput.isEmpty)
+                .disabled(!isSecondaryEnabled)
 
                 Button(action: onSubmit) {
                     Text(canSubmit ? submitTitle : disabledSubmitTitle)
@@ -49,13 +65,26 @@ struct AmountKeypadView: View {
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.plain)
-                .foregroundStyle(.white)
+                .foregroundStyle(canSubmit ? submitForegroundColor : Color.secondary)
                 .frame(maxWidth: .infinity, minHeight: 52)
-                .background(canSubmit ? AppTheme.accent : Color.secondary.opacity(0.32))
+                .background(canSubmit ? submitColor : Color.secondary.opacity(0.32))
                 .clipShape(RoundedRectangle(cornerRadius: 14))
                 .disabled(!canSubmit)
             }
         }
+    }
+
+    private var isSecondaryEnabled: Bool {
+        canPerformSecondary ?? !amountInput.isEmpty
+    }
+
+    private var enabledSecondaryForegroundColor: Color {
+        secondaryColor == nil ? Color.secondary : secondaryForegroundColor
+    }
+
+    private var secondaryBackgroundColor: Color {
+        guard let secondaryColor else { return AppTheme.cardBackground }
+        return isSecondaryEnabled ? secondaryColor : Color.secondary.opacity(0.32)
     }
 
     private func keypadButton(_ key: AmountKeypadKey) -> some View {

@@ -27,7 +27,7 @@ struct RecommendedCardTemplate: Codable, Hashable, Identifiable {
         maxLimit: Double?,
         priority: Int,
         fundingMode: SubcategoryFundingMode,
-        moneyBehavior: CardMoneyBehavior = .allocatedExpense,
+        moneyBehavior: CardMoneyBehavior = .financeAccount,
         balanceCurrencyCode: String?
     ) {
         self.systemKey = systemKey
@@ -97,59 +97,6 @@ struct BudgetSettings: Codable, Hashable {
         self.currencyCode = currencyCode
         self.recommendationTemplates = recommendationTemplates
             ?? RecommendedCardTemplate.standard
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case categories
-        case currencyCode
-        case recommendationTemplates
-    }
-
-    init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        categories = try container.decodeIfPresent([ExpenseCategory].self, forKey: .categories)
-            ?? Self.defaultCategories
-        currencyCode = try container.decodeIfPresent(String.self, forKey: .currencyCode) ?? "UAH"
-        let decodedTemplates = try container.decodeIfPresent(
-            [RecommendedCardTemplate].self,
-            forKey: .recommendationTemplates
-        )
-        recommendationTemplates = decodedTemplates
-            ?? Self.migratedRecommendationTemplates(from: categories)
-    }
-
-    private static func migratedRecommendationTemplates(
-        from categories: [ExpenseCategory]
-    ) -> [RecommendedCardTemplate] {
-        let activeRecommendations = categories
-            .flatMap(\.subcategories)
-            .reduce(into: [SystemSubcategoryKey: Subcategory]()) { result, subcategory in
-                guard let key = subcategory.systemKey,
-                      SystemCardCatalog.standard.definition(for: key).availability == .recommended else {
-                    return
-                }
-                result[key] = subcategory
-            }
-
-        return RecommendedCardTemplate.standard.map { template in
-            guard let active = activeRecommendations[template.systemKey] else {
-                return template
-            }
-            return RecommendedCardTemplate(
-                systemKey: template.systemKey,
-                categoryType: template.categoryType,
-                name: template.name,
-                iconName: template.iconName,
-                description: template.description,
-                percentage: active.percentage,
-                minLimit: active.minLimit,
-                maxLimit: active.maxLimit,
-                priority: active.priority,
-                fundingMode: active.fundingMode,
-                moneyBehavior: active.moneyBehavior,
-                balanceCurrencyCode: active.balanceCurrencyCode
-            )
-        }
     }
 
     var categoriesTotalPercentage: Double {

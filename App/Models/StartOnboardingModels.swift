@@ -84,9 +84,24 @@ enum StartStrategyType: String, Codable, CaseIterable, Hashable, Identifiable {
             ]
         }
     }
+
+    static func matching(
+        categoryPercentages: [ExpenseCategoryType: Double],
+        accuracy: Double = 0.01
+    ) -> StartStrategyType? {
+        allCases.first { strategy in
+            ExpenseCategoryType.allCases.allSatisfy { categoryType in
+                abs(
+                    categoryPercentages[categoryType, default: 0]
+                        - strategy.categoryPercentages[categoryType, default: 0]
+                ) <= accuracy
+            }
+        }
+    }
 }
 
 struct StartOnboardingInput: Codable, Hashable {
+    let baseCurrency: BaseCurrencyType
     let monthlyIncome: Double
     let capital: Double
     let housingType: SetupHousingType
@@ -95,15 +110,15 @@ struct StartOnboardingInput: Codable, Hashable {
     let hasPartner: Bool
     let childrenCount: Int
     let petsCount: Int
-    let hasCredit: Bool
-    let creditMonthlyPayment: Double
     let strategy: StartStrategyType
     let selectedRecommendationKeys: [SystemSubcategoryKey]
     let goalTargetAmount: Double
+    let goals: [StartGoalInput]
     let foreignCurrency: ForeignCurrencyType
     let foreignCurrencyAmount: Double
 
     init(
+        baseCurrency: BaseCurrencyType = .uah,
         monthlyIncome: Double,
         capital: Double,
         housingType: SetupHousingType,
@@ -112,15 +127,15 @@ struct StartOnboardingInput: Codable, Hashable {
         hasPartner: Bool = false,
         childrenCount: Int,
         petsCount: Int,
-        hasCredit: Bool,
-        creditMonthlyPayment: Double,
         strategy: StartStrategyType,
         selectedRecommendationKeys: [SystemSubcategoryKey] = [],
         goalTargetAmount: Double = 0,
+        goals: [StartGoalInput] = [],
         foreignCurrency: ForeignCurrencyType = .usd,
         foreignCurrencyAmount: Double = 0
     ) {
-        self.monthlyIncome = max(0, monthlyIncome)
+        self.baseCurrency = baseCurrency
+        self.monthlyIncome = monthlyIncome.isFinite ? max(0, monthlyIncome) : monthlyIncome
         self.capital = capital
         self.housingType = housingType
         self.housingCost = max(0, housingCost)
@@ -128,19 +143,34 @@ struct StartOnboardingInput: Codable, Hashable {
         self.hasPartner = hasPartner
         self.childrenCount = max(0, childrenCount)
         self.petsCount = max(0, petsCount)
-        self.hasCredit = hasCredit
-        self.creditMonthlyPayment = hasCredit ? max(0, creditMonthlyPayment) : 0
         self.strategy = strategy
         let normalizedGoalTargetAmount = max(0, goalTargetAmount)
-        self.goalTargetAmount = normalizedGoalTargetAmount
-        self.foreignCurrency = foreignCurrency
+        let normalizedGoals = goals.compactMap { goal -> StartGoalInput? in
+            let name = goal.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !name.isEmpty, goal.targetAmount.isFinite, goal.targetAmount > 0 else { return nil }
+            return StartGoalInput(id: goal.id, name: name, targetAmount: goal.targetAmount)
+        }
+        if normalizedGoals.isEmpty,
+           selectedRecommendationKeys.contains(.goal),
+           normalizedGoalTargetAmount > 0 {
+            self.goals = [StartGoalInput(
+                id: UUID(uuidString: "00000000-0000-0000-0000-000000000104")!,
+                name: "Цель",
+                targetAmount: normalizedGoalTargetAmount
+            )]
+        } else {
+            self.goals = normalizedGoals
+        }
+        self.goalTargetAmount = self.goals.first?.targetAmount ?? 0
+        self.foreignCurrency = foreignCurrency.rawValue == baseCurrency.rawValue && foreignCurrencyAmount == 0
+            ? ForeignCurrencyType.available(excluding: baseCurrency.rawValue)[0] : foreignCurrency
         self.foreignCurrencyAmount = max(0, foreignCurrencyAmount)
         var normalizedRecommendations = Set(selectedRecommendationKeys)
         if self.foreignCurrencyAmount > 0 {
             normalizedRecommendations.insert(.currency)
         }
         self.selectedRecommendationKeys = Array(normalizedRecommendations)
-            .filter { $0 != .goal || normalizedGoalTargetAmount > 0 }
+            .filter { $0 != .goal }
             .sorted { $0.rawValue < $1.rawValue }
     }
 
@@ -148,8 +178,16 @@ struct StartOnboardingInput: Codable, Hashable {
         max(0, capital)
     }
 
+    var hasValidAmounts: Bool {
+        foreignCurrency.rawValue != baseCurrency.rawValue
+            && [monthlyIncome, housingCost, foreignCurrencyAmount].allSatisfy { BudgetInputLimit.isValid($0) }
+            && BudgetInputLimit.isValid(capital, allowsNegative: true)
+            && goals.allSatisfy { BudgetInputLimit.isValid($0.targetAmount) && $0.targetAmount > 0 }
+    }
+
     func roundedForInitialFormation() -> StartOnboardingInput {
         StartOnboardingInput(
+            baseCurrency: baseCurrency,
             monthlyIncome: Self.roundToWholeHryvnia(monthlyIncome),
             capital: Self.roundToWholeHryvnia(capital),
             housingType: housingType,
@@ -158,11 +196,16 @@ struct StartOnboardingInput: Codable, Hashable {
             hasPartner: hasPartner,
             childrenCount: childrenCount,
             petsCount: petsCount,
-            hasCredit: hasCredit,
-            creditMonthlyPayment: Self.roundToWholeHryvnia(creditMonthlyPayment),
             strategy: strategy,
             selectedRecommendationKeys: selectedRecommendationKeys,
             goalTargetAmount: Self.roundToWholeHryvnia(goalTargetAmount),
+            goals: goals.map {
+                StartGoalInput(
+                    id: $0.id,
+                    name: $0.name,
+                    targetAmount: Self.roundToWholeHryvnia($0.targetAmount)
+                )
+            },
             foreignCurrency: foreignCurrency,
             foreignCurrencyAmount: Self.roundToWholeHryvnia(foreignCurrencyAmount)
         )
@@ -173,7 +216,20 @@ struct StartOnboardingInput: Codable, Hashable {
     }
 }
 
+struct StartGoalInput: Codable, Hashable, Identifiable {
+    let id: UUID
+    let name: String
+    let targetAmount: Double
+
+    init(id: UUID = UUID(), name: String, targetAmount: Double) {
+        self.id = id
+        self.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.targetAmount = max(0, targetAmount)
+    }
+}
+
 struct StartSystemCardDescriptor: Identifiable, Hashable {
+    let accountID: UUID?
     let categoryType: ExpenseCategoryType
     let systemKey: SystemSubcategoryKey
     let name: String
@@ -191,7 +247,7 @@ struct StartSystemCardDescriptor: Identifiable, Hashable {
     let isVisible: Bool
 
     var id: String {
-        "\(categoryType.rawValue)::\(systemKey.rawValue)"
+        "\(categoryType.rawValue)::\(systemKey.rawValue)::\(accountID?.uuidString ?? "template")"
     }
 }
 
@@ -207,10 +263,7 @@ struct StartOnboardingConfiguration: Codable, Hashable {
     let input: StartOnboardingInput
     let settings: BudgetSettings
     let categoryBudgets: [StartCategoryBudget]
-    let capitalCoveragePolicy: FreeCapitalCoveragePolicy
     let emergencyTarget: Double
-    let capitalAppliedToEmergencyFund: Double
-    let remainingFreeCapital: Double
 
     var initialDistributionAmount: Double {
         min(input.monthlyIncome, input.positiveCapital)
@@ -220,12 +273,11 @@ struct StartOnboardingConfiguration: Codable, Hashable {
         max(0, input.monthlyIncome - initialDistributionAmount)
     }
 
-    var fundsEmergencyFromFreeCapital: Bool {
-        capitalCoveragePolicy.coversEmergencyFund
-    }
 }
 
 struct StartOnboardingPreview: Hashable {
     let configuration: StartOnboardingConfiguration
     let distribution: BudgetDistribution
+    var isFinalized: Bool = false
+    var validationMessage: String? = nil
 }

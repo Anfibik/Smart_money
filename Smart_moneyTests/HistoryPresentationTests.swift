@@ -3,235 +3,288 @@ import XCTest
 
 @MainActor
 final class HistoryPresentationTests: XCTestCase {
-    func testExpenseHidesLinkedInternalMovementAndShowsIndicator() throws {
-        let targetID = UUID()
-        let donorID = UUID()
-        let viewModel = makeViewModel(targetID: targetID, donorID: donorID)
-
-        viewModel.addExpense(
-            categoryType: .essentials,
-            subcategoryID: targetID,
-            amount: 700,
-            fundingStrategy: .categoryFirst
-        )
-
-        let expense = try XCTUnwrap(viewModel.historyEvents.first { $0.type == .expense })
-        let movement = try XCTUnwrap(
-            viewModel.historyEvents.first { $0.type == .categoryReallocation }
-        )
-        let entries = Smart_money.BudgetHistoryPresentation.entries(from: viewModel.historyEvents)
-
-        XCTAssertEqual(movement.parentEventID, expense.id)
-        XCTAssertEqual(entries.count, 1)
-        XCTAssertEqual(entries[0].event.id, expense.id)
-        XCTAssertEqual(entries[0].internalMovementEventIDs, [movement.id])
-        XCTAssertTrue(entries[0].hasInternalMovements)
+    func testCurrencyOperationsStayInCardHistoryButNotInGeneralStatistics() throws {
+        for currencyCode in ["USD", "UAH"] {
+            var state = makeTestBudgetState()
+            let currency = FinanceAccountState(kind: .currencySavings, name: "Валюта", iconName: "banknote",
+                balanceAmount: 100, currencyCode: currencyCode)
+            state.finance.accounts = [currency]
+            let budget = AppBudgetViewModel(store: BudgetTestStore(state: state))
+            let statistics = HistoryAndStatisticsViewModel(appBudgetViewModel: budget)
+            let now = Date()
+            try budget.performFinanceOperation(.depositCurrency(accountID: currency.id, amount: 50), for: state.period, createdAt: now)
+            try budget.performFinanceOperation(.withdrawCurrency(accountID: currency.id, amount: 20), for: state.period, createdAt: now)
+            XCTAssertEqual(statistics.summary.operationCount, 0)
+            XCTAssertEqual(statistics.summary.transferOperationsCount, 0)
+            XCTAssertEqual(statistics.summary.totalIncome, 0)
+            XCTAssertEqual(statistics.summary.totalExpense, 0)
+            XCTAssertTrue(statistics.historySections.isEmpty)
+            XCTAssertEqual(budget.state?.domesticRemainingAmount, state.domesticRemainingAmount)
+            XCTAssertEqual(budget.historyEvents.count, 2)
+            XCTAssertEqual(CardHistoryService().rows(from: budget.historyEntries, cardID: currency.id, now: now).count, 2)
+            let direct = BudgetStatisticsService().buildSummary(from: budget.historyEvents)
+            XCTAssertEqual(direct.operationCount, 0)
+            XCTAssertEqual(direct.transferOperationsCount, 0)
+            let saved = try JSONDecoder().decode(AppBudgetState.self, from: JSONEncoder().encode(XCTUnwrap(budget.state)))
+            let restored = AppBudgetViewModel(store: BudgetTestStore(state: saved))
+            XCTAssertTrue(HistoryAndStatisticsViewModel(appBudgetViewModel: restored).historySections.isEmpty)
+            XCTAssertEqual(CardHistoryService().rows(from: restored.historyEntries, cardID: currency.id, now: now).count, 2)
+            try restored.undoHistoryEntry(id: XCTUnwrap(restored.historyEntries.first).id, now: now)
+            XCTAssertEqual(restored.state?.finance.accounts.first?.balanceAmount, 150)
+        }
     }
 
-    func testDeletingExpenseRestoresLinkedInternalMovement() throws {
-        let targetID = UUID()
-        let donorID = UUID()
-        let viewModel = makeViewModel(targetID: targetID, donorID: donorID)
-        let targetBefore = try allocation(in: viewModel, subcategoryID: targetID)
-        let donorBefore = try allocation(in: viewModel, subcategoryID: donorID)
-        let bankBefore = viewModel.distribution.bankAmount
-
-        viewModel.addExpense(
-            categoryType: .essentials,
-            subcategoryID: targetID,
-            amount: 700,
-            fundingStrategy: .categoryFirst
-        )
-
-        let expense = try XCTUnwrap(viewModel.historyEvents.first { $0.type == .expense })
-        XCTAssertTrue(viewModel.revertHistoryEvent(id: expense.id))
-
-        let target = try allocation(in: viewModel, subcategoryID: targetID)
-        let donor = try allocation(in: viewModel, subcategoryID: donorID)
-        XCTAssertEqual(target.allocatedAmount, targetBefore.allocatedAmount, accuracy: 0.0001)
-        XCTAssertEqual(target.spentAmount, targetBefore.spentAmount, accuracy: 0.0001)
-        XCTAssertEqual(donor.allocatedAmount, donorBefore.allocatedAmount, accuracy: 0.0001)
-        XCTAssertEqual(viewModel.distribution.bankAmount, bankBefore, accuracy: 0.0001)
-        XCTAssertTrue(viewModel.historyEvents.isEmpty)
+    func testCurrencyEntriesDoNotHideRealIncomeExpenseOrInternalTransfer() throws {
+        var state = makeTestBudgetState()
+        let currency = FinanceAccountState(kind: .currencySavings, name: "Валюта", iconName: "banknote", currencyCode: "USD")
+        let savings = FinanceAccountState(kind: .savings, name: "Накопления", iconName: "banknote")
+        state.finance.accounts = [currency, savings]
+        let budget = AppBudgetViewModel(store: BudgetTestStore(state: state))
+        let now = Date()
+        try budget.performFinanceOperation(.depositSavings(accountID: savings.id, amount: 100), for: state.period, createdAt: now)
+        try budget.performFinanceOperation(.withdrawSavings(accountID: savings.id, amount: 50, destination: .expenseCategories), for: state.period, createdAt: now)
+        try budget.registerExpense(category: .essentials, cardID: state.essentials.cards[0].id, amount: 10, for: state.period, createdAt: now)
+        let before = BudgetStatisticsService().buildSummary(from: budget.historyEvents)
+        try budget.performFinanceOperation(.depositCurrency(accountID: currency.id, amount: 500), for: state.period, createdAt: now)
+        let statistics = HistoryAndStatisticsViewModel(appBudgetViewModel: budget)
+        XCTAssertEqual(statistics.summary.totalIncome, 100)
+        XCTAssertEqual(statistics.summary.totalExpense, 10)
+        XCTAssertEqual(statistics.summary.operationCount, before.operationCount)
+        XCTAssertEqual(statistics.summary.transferOperationsCount, before.transferOperationsCount)
+        XCTAssertEqual(statistics.historySections.flatMap(\.events).count, 3)
+        statistics.periodMode = .year
+        XCTAssertEqual(statistics.summary.operationCount, 3)
+        statistics.periodMode = .allTime
+        XCTAssertEqual(statistics.summary.operationCount, 3)
     }
 
-    func testHistoryRevertUsesLIFOOrder() throws {
-        let targetID = UUID()
-        let donorID = UUID()
-        let viewModel = makeViewModel(
-            targetID: targetID,
-            donorID: donorID,
-            income: 0
-        )
-
-        viewModel.addIncome(1_000)
-        let incomeEvent = try XCTUnwrap(viewModel.historyEvents.first { $0.type == .income })
-
-        viewModel.addExpense(
-            categoryType: .essentials,
-            subcategoryID: targetID,
-            amount: 700,
-            fundingStrategy: .categoryFirst
-        )
-        let expenseEvent = try XCTUnwrap(viewModel.historyEvents.first { $0.type == .expense })
-        let distributionBeforeRejectedRevert = viewModel.distribution
-
-        XCTAssertFalse(viewModel.canRevertHistoryEvent(id: incomeEvent.id))
-        XCTAssertFalse(viewModel.revertHistoryEvent(id: incomeEvent.id))
-        XCTAssertEqual(viewModel.distribution, distributionBeforeRejectedRevert)
-
-        XCTAssertTrue(viewModel.canRevertHistoryEvent(id: expenseEvent.id))
-        XCTAssertTrue(viewModel.revertHistoryEvent(id: expenseEvent.id))
-        XCTAssertTrue(viewModel.canRevertHistoryEvent(id: incomeEvent.id))
-        XCTAssertTrue(viewModel.revertHistoryEvent(id: incomeEvent.id))
-
-        XCTAssertTrue(viewModel.historyEvents.isEmpty)
-        XCTAssertEqual(viewModel.distribution.income, 0, accuracy: 0.0001)
-        XCTAssertEqual(viewModel.distribution.bankAmount, 0, accuracy: 0.0001)
-    }
-
-    func testHistoryRevertRemainsAvailableForTodayAndYesterdayOnly() throws {
+    func testMonthsWithoutHistoryRemainSelectableAfterRolloverAndReload() throws {
         let calendar = Calendar.current
         let now = Date()
-        let todayStart = calendar.startOfDay(for: now)
-        let yesterdayStart = try XCTUnwrap(
-            calendar.date(byAdding: .day, value: -1, to: todayStart)
-        )
-        let twoDaysAgoStart = try XCTUnwrap(
-            calendar.date(byAdding: .day, value: -2, to: todayStart)
-        )
-        let yesterdayEvent = Smart_money.BudgetHistoryEvent(
-            createdAt: yesterdayStart.addingTimeInterval(12 * 60 * 60),
-            type: .income,
-            amount: 0,
-            currencyCode: "UAH",
-            undoDelta: Smart_money.BudgetOperationDelta()
-        )
-        let olderEvent = Smart_money.BudgetHistoryEvent(
-            createdAt: twoDaysAgoStart.addingTimeInterval(12 * 60 * 60),
-            type: .income,
-            amount: 0,
-            currencyCode: "UAH",
-            undoDelta: Smart_money.BudgetOperationDelta()
-        )
-        let viewModel = makeViewModel(
-            targetID: UUID(),
-            donorID: UUID(),
-            income: 0,
-            historyEvents: [olderEvent, yesterdayEvent]
-        )
-
-        XCTAssertTrue(viewModel.canRevertHistoryEvent(id: yesterdayEvent.id, now: now))
-        XCTAssertFalse(viewModel.canRevertHistoryEvent(id: olderEvent.id, now: now))
-        XCTAssertTrue(viewModel.revertHistoryEvent(id: yesterdayEvent.id, now: now))
-        XCTAssertFalse(viewModel.canRevertHistoryEvent(id: olderEvent.id, now: now))
-        XCTAssertFalse(viewModel.revertHistoryEvent(id: olderEvent.id, now: now))
+        let start = try XCTUnwrap(calendar.date(byAdding: .month, value: -14, to: now))
+        var state = makeTestBudgetState()
+        state.period = BudgetPeriod(date: start)
+        state.periodOpeningAmount = 500
+        state.essentials.availableAmount = 500
+        state.essentials.periodOpeningAmount = 500
+        let budget = AppBudgetViewModel(store: BudgetTestStore(state: state))
+        try budget.rolloverIfNeeded(to: BudgetPeriod(date: now))
+        let encoded = try JSONEncoder().encode(XCTUnwrap(budget.state))
+        let saved = try JSONDecoder().decode(AppBudgetState.self, from: encoded)
+        let reloaded = AppBudgetViewModel(store: BudgetTestStore(state: saved))
+        let statistics = HistoryAndStatisticsViewModel(appBudgetViewModel: reloaded)
+        XCTAssertEqual(statistics.availableMonths.count, 15)
+        XCTAssertEqual(statistics.availableMonths.last, HistoryMonthOption(year: state.period.year, month: state.period.month))
+        XCTAssertEqual(Set(statistics.availableYears), Set(statistics.availableMonths.map(\.year)))
+        for month in statistics.availableMonths {
+            statistics.selectCalendarMonth(month)
+            XCTAssertEqual(statistics.selectedMonth, month)
+            XCTAssertTrue(statistics.historySections.isEmpty)
+            XCTAssertEqual(statistics.summary.totalIncome, 0)
+            XCTAssertEqual(statistics.summary.totalExpense, 0)
+        }
+        XCTAssertEqual(reloaded.state, saved)
+        XCTAssertTrue(saved.monthlySnapshots.allSatisfy { $0.openingAmount == 500 && $0.closingAmount == 500 })
     }
 
-    func testStandaloneTransferRemainsVisible() {
-        let transfer = Smart_money.BudgetHistoryEvent(
-            type: .categoryReallocation,
-            amount: 250,
-            currencyCode: "UAH",
-            categoryType: .essentials,
-            categoryTitleSnapshot: Smart_money.ExpenseCategoryType.essentials.title,
-            subcategoryNameSnapshot: "Питание",
-            counterpartyNameSnapshot: "Жилье"
-        )
-
-        let entries = Smart_money.BudgetHistoryPresentation.entries(from: [transfer])
-
-        XCTAssertEqual(entries.map(\.event.id), [transfer.id])
-        XCTAssertFalse(entries[0].hasInternalMovements)
+    func testDeletingOnlyTransactionDoesNotRemoveBudgetStartMonth() throws {
+        let calendar = Calendar.current
+        let now = Date()
+        let start = try XCTUnwrap(calendar.date(byAdding: .month, value: -2, to: now))
+        var state = makeTestBudgetState()
+        state.period = BudgetPeriod(date: start)
+        state.essentials.availableAmount = 100
+        let budget = AppBudgetViewModel(store: BudgetTestStore(state: state))
+        try budget.rolloverIfNeeded(to: BudgetPeriod(date: now))
+        let statistics = HistoryAndStatisticsViewModel(appBudgetViewModel: budget)
+        let firstMonth = try XCTUnwrap(statistics.availableMonths.last)
+        let card = try XCTUnwrap(state.essentials.cards.first)
+        try budget.registerExpense(category: .essentials, cardID: card.id, amount: 20, for: BudgetPeriod(date: now), createdAt: now)
+        XCTAssertEqual(statistics.summary.totalExpense, 20)
+        try budget.undoHistoryEntry(id: XCTUnwrap(budget.historyEntries.first).id, now: now)
+        XCTAssertEqual(statistics.availableMonths.count, 3)
+        XCTAssertEqual(statistics.availableMonths.last, firstMonth)
+        XCTAssertEqual(statistics.summary.totalExpense, 0)
+        XCTAssertTrue(statistics.historySections.isEmpty)
+        statistics.selectCalendarMonth(firstMonth)
+        XCTAssertEqual(statistics.selectedMonth, firstMonth)
     }
 
-    func testLegacyInternalMovementIsGroupedWithExpense() {
-        let expenseDate = Date()
-        let expense = Smart_money.BudgetHistoryEvent(
-            createdAt: expenseDate,
-            type: .expense,
-            amount: 500,
-            currencyCode: "UAH",
-            categoryType: .essentials,
-            categoryTitleSnapshot: Smart_money.ExpenseCategoryType.essentials.title,
-            subcategoryNameSnapshot: "Питание"
-        )
-        let movement = Smart_money.BudgetHistoryEvent(
-            createdAt: expenseDate.addingTimeInterval(-0.1),
-            type: .categoryReallocation,
-            amount: 175,
-            currencyCode: "UAH",
-            categoryType: .essentials,
-            categoryTitleSnapshot: Smart_money.ExpenseCategoryType.essentials.title,
-            subcategoryNameSnapshot: "Жилье",
-            counterpartyNameSnapshot: "Питание"
-        )
+    func testCalendarRangeUsesSavedBudgetWithoutEventsOrFuturePadding() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let now = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 2, day: 10)))
+        var state = makeTestBudgetState()
+        state.period = BudgetPeriod(year: 2025, month: 12)
+        let service = BudgetStatisticsService(calendar: calendar)
+        XCTAssertEqual(service.availableMonths(from: [], state: state, now: now), [
+            HistoryMonthOption(year: 2026, month: 2),
+            HistoryMonthOption(year: 2026, month: 1),
+            HistoryMonthOption(year: 2025, month: 12)
+        ])
+        XCTAssertEqual(service.availableYears(from: [], state: state, now: now), [2026, 2025])
+        XCTAssertEqual(service.availableMonths(from: [], now: now), [HistoryMonthOption(year: 2026, month: 2)])
+        // A backwards device clock must not hide an already saved reporting month.
+        state.monthlySnapshots = [.init(period: state.period, openingAmount: 50, incomeAmount: 0, expenseAmount: 0, closingAmount: 50)]
+        state.period = BudgetPeriod(year: 2026, month: 3)
+        XCTAssertEqual(service.availableMonths(from: [], state: state, now: now).first, HistoryMonthOption(year: 2026, month: 3))
+    }
 
-        let entries = Smart_money.BudgetHistoryPresentation.entries(from: [movement, expense])
+    func testCardReorderingPersistsWithoutChangingMoneyOrCoreOrder() throws {
+        let state = makeTestBudgetState()
+        let model = AppBudgetViewModel(store: BudgetTestStore(state: state))
+        for category in ExpenseCategoryType.allCases {
+            let ids = model.orderedCardIDs(in: category)
+            guard ids.count > 1 else { continue }
+            try model.moveCard(ids[0], to: ids[1], in: category)
+            XCTAssertEqual(Array(model.orderedCardIDs(in: category).prefix(2)), [ids[1], ids[0]])
+        }
+        let updated = try XCTUnwrap(model.state)
+        XCTAssertEqual(updated.essentials, state.essentials)
+        XCTAssertEqual(updated.wants, state.wants)
+        XCTAssertEqual(updated.finance, state.finance)
+        XCTAssertEqual(updated.history, state.history)
+        let decoded = try JSONDecoder().decode(AppBudgetState.self, from: JSONEncoder().encode(updated))
+        let restored = AppBudgetViewModel(store: BudgetTestStore(state: decoded))
+        for category in ExpenseCategoryType.allCases {
+            XCTAssertEqual(restored.orderedCardIDs(in: category), model.orderedCardIDs(in: category))
+        }
+        let before = model.state
+        try model.moveCard(state.essentials.cards[0].id, to: UUID(), in: .wants)
+        XCTAssertEqual(model.state, before)
+    }
 
+    func testCalendarScrollSelectionUpdatesSummaryAndHistoryTogether() throws {
+        var state = makeTestBudgetState()
+        state.essentials.availableAmount = 1_000
+        let budget = AppBudgetViewModel(store: BudgetTestStore(state: state))
+        let card = try XCTUnwrap(state.essentials.cards.first)
+        let now = Date()
+        let earlier = try XCTUnwrap(Calendar.current.date(byAdding: .year, value: -1, to: now))
+        for (date, amount) in [(earlier, 100.0), (now, 200.0)] {
+            try budget.registerExpense(
+                category: .essentials, cardID: card.id, amount: amount,
+                for: state.period, createdAt: date
+            )
+        }
+        let statistics = HistoryAndStatisticsViewModel(appBudgetViewModel: budget)
+        XCTAssertEqual(statistics.summary.totalExpense, 200)
+        let previousYear = Calendar.current.component(.year, from: earlier)
+        statistics.selectCalendarYear(previousYear)
+        XCTAssertEqual(statistics.selectedMonth?.year, previousYear)
+        XCTAssertEqual(statistics.selectedMonth?.month, Calendar.current.component(.month, from: now))
+        XCTAssertEqual(statistics.summary.totalExpense, 100)
+        XCTAssertEqual(statistics.historySections.flatMap(\.events).count, 1)
+        XCTAssertTrue(statistics.historySections.flatMap(\.events).allSatisfy {
+            Calendar.current.component(.year, from: $0.createdAt) == previousYear
+                && Calendar.current.component(.month, from: $0.createdAt) == statistics.selectedMonth?.month
+        })
+
+        let emptyMonth = try XCTUnwrap(statistics.monthsInSelectedYear.last)
+        statistics.selectCalendarMonth(emptyMonth)
+        if emptyMonth.month != Calendar.current.component(.month, from: earlier) {
+            XCTAssertEqual(statistics.summary.totalExpense, 0)
+            XCTAssertTrue(statistics.historySections.isEmpty)
+        }
+
+        statistics.selectCalendarYear(Calendar.current.component(.year, from: now))
+        XCTAssertEqual(statistics.selectedMonth?.month, Calendar.current.component(.month, from: now))
+        XCTAssertEqual(statistics.summary.totalExpense, 200)
+        let selection = statistics.selectedMonth
+        XCTAssertEqual(statistics.historySections.flatMap(\.events).map(\.amount), [200])
+        statistics.selectCalendarYear(previousYear - 10)
+        XCTAssertEqual(statistics.selectedMonth, selection)
+    }
+
+    func testFinanceCannotRegisterExpenseThroughSharedCardAPI() throws {
+        let viewModel = makeViewModel()
+        let before = try XCTUnwrap(viewModel.state)
+        let targetID = try XCTUnwrap(before.finance.accounts.first?.id)
+        XCTAssertFalse(viewModel.addExpenseWithAutomaticForcedCoverage(
+            categoryType: .savings, subcategoryID: targetID, amount: 100
+        ))
+        XCTAssertFalse(viewModel.addExpenseWithManualForcedCoverage(
+            categoryType: .savings, subcategoryID: targetID, amount: 100, allocations: [:]
+        ))
+        viewModel.addExpense(categoryType: .savings, subcategoryID: targetID, amount: 100)
+        XCTAssertEqual(viewModel.state, before)
+        XCTAssertTrue(viewModel.historyEntries.isEmpty)
+    }
+
+    func testSharedPoolExpenseHasNoInternalCardFundingIndicator() throws {
+        var state = makeTestBudgetState()
+        state.essentials.availableAmount = 1_000
+        let viewModel = AppBudgetViewModel(store: BudgetTestStore(state: state))
+        let cardID = try XCTUnwrap(state.essentials.cards.first?.id)
+        XCTAssertTrue(viewModel.addExpenseWithAutomaticForcedCoverage(
+            categoryType: .essentials, subcategoryID: cardID, amount: 500
+        ))
+        let entries = BudgetHistoryPresentation.entries(from: viewModel.historyEvents)
         XCTAssertEqual(entries.count, 1)
-        XCTAssertEqual(entries[0].event.id, expense.id)
-        XCTAssertEqual(entries[0].internalMovementEventIDs, [movement.id])
+        XCTAssertFalse(try XCTUnwrap(entries.first).hasInternalMovements)
     }
 
-    private func makeViewModel(
-        targetID: UUID,
-        donorID: UUID,
-        income: Double = 1_000,
-        historyEvents: [Smart_money.BudgetHistoryEvent] = []
-    ) -> Smart_money.BudgetViewModel {
-        let target = Smart_money.Subcategory(
-            id: targetID,
-            name: "Питание",
-            percentage: 50,
-            priority: Smart_money.SubcategoryPriorityLevel.low.rawValue
-        )
-        let donor = Smart_money.Subcategory(
-            id: donorID,
-            name: "Жилье",
-            percentage: 50,
-            minLimit: 100,
-            priority: Smart_money.SubcategoryPriorityLevel.low.rawValue
-        )
-        let category = Smart_money.ExpenseCategory(
-            type: .essentials,
-            percentage: 100,
-            subcategories: [target, donor]
-        )
-        let suiteName = "HistoryPresentationTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
-        defaults.removePersistentDomain(forName: suiteName)
-        let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent(suiteName, isDirectory: true)
-        let historyStorage = Smart_money.BudgetHistoryStorage(
-            directoryURL: directory,
-            fileName: "history.json"
-        )
-        historyStorage.replaceAll(historyEvents)
+    func testExpenseCardHistoryContainsOnlyCurrentMonthOperationsForThatCard() throws {
+        var state = makeTestBudgetState()
+        state.essentials.availableAmount = 1_000
+        let viewModel = AppBudgetViewModel(store: BudgetTestStore(state: state))
+        let first = try XCTUnwrap(state.essentials.cards.first)
+        let second = try XCTUnwrap(state.essentials.cards.dropFirst().first)
+        let now = Date()
+        let previousMonth = Calendar.current.date(byAdding: .month, value: -1, to: now)!
 
-        return Smart_money.BudgetViewModel(
-            income: income,
-            settings: Smart_money.BudgetSettings(
-                categories: [category],
-                currencyCode: "UAH"
-            ),
-            persistenceService: Smart_money.PersistenceService(
-                defaults: defaults,
-                storageKey: "budget-state"
-            ),
-            allocationEngine: Smart_money.BudgetAllocationEngine(),
-            historyStorage: historyStorage
+        try viewModel.registerExpense(
+            category: .essentials,
+            cardID: first.id,
+            amount: 100,
+            for: state.period,
+            createdAt: previousMonth
         )
+        try viewModel.registerExpense(
+            category: .essentials,
+            cardID: second.id,
+            amount: 200,
+            for: state.period,
+            createdAt: now
+        )
+        try viewModel.registerExpense(
+            category: .essentials,
+            cardID: first.id,
+            amount: 300,
+            for: state.period,
+            createdAt: now
+        )
+
+        let rows = CardHistoryService().rows(
+            from: viewModel.historyEntries,
+            cardID: first.id,
+            now: now
+        )
+        XCTAssertEqual(rows.count, 1)
+        XCTAssertEqual(rows.first?.title, "Расход")
+        XCTAssertEqual(rows.first?.amount, -300)
+        XCTAssertEqual(rows.first?.currencyCode, "UAH")
     }
 
-    private func allocation(
-        in viewModel: Smart_money.BudgetViewModel,
-        subcategoryID: UUID
-    ) throws -> Smart_money.SubcategoryAllocation {
-        try XCTUnwrap(
-            viewModel.distribution.categoryAllocations
-                .flatMap(\.subcategoryAllocations)
-                .first { $0.id == subcategoryID }
-        )
+    func testStandaloneTransferIsNotMergedWithNearbyExpense() {
+        let now = Date()
+        let transfer = BudgetHistoryEvent(createdAt: now.addingTimeInterval(-0.1),
+            type: .categoryReallocation, amount: 250, currencyCode: "UAH",
+            categoryType: .savings, subcategoryNameSnapshot: "Цель")
+        let expense = BudgetHistoryEvent(createdAt: now, type: .expense, amount: 500,
+            currencyCode: "UAH", categoryType: .savings, subcategoryNameSnapshot: "Цель")
+        let entries = BudgetHistoryPresentation.entries(from: [transfer, expense])
+        XCTAssertEqual(entries.map { $0.event.id }, [expense.id, transfer.id])
+        XCTAssertTrue(entries.allSatisfy { !$0.hasInternalMovements })
+    }
+
+    private func makeViewModel() -> AppBudgetViewModel {
+        var state = makeTestBudgetState()
+        state.finance.accounts = [
+            FinanceAccountState(kind: .goal, name: "Цель", iconName: "star", balanceAmount: 500),
+            FinanceAccountState(kind: .savings, name: "Накопления", iconName: "banknote",
+                balanceAmount: 500, fundingRule: FinanceFundingRule(minimumBalance: 100))
+        ]
+        return AppBudgetViewModel(store: BudgetTestStore(state: state))
     }
 }

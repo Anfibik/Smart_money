@@ -52,8 +52,32 @@ final class HistoryAndStatisticsViewModel: ObservableObject {
     private var isAdjustingSelection = false
     private var cancellables = Set<AnyCancellable>()
 
+    var monthsInSelectedYear: [HistoryMonthOption] {
+        availableMonths.filter { $0.year == selectedMonth?.year }
+            .sorted { $0.month < $1.month }
+    }
+
+    func selectCalendarYear(_ year: Int) {
+        let months = availableMonths.filter { $0.year == year }
+        let preferredMonth = selectedMonth?.month ?? 1
+        guard let nearest = months.min(by: {
+            abs($0.month - preferredMonth) < abs($1.month - preferredMonth)
+        }) else { return }
+        selectCalendarMonth(nearest)
+    }
+
+    func selectCalendarMonth(_ month: HistoryMonthOption) {
+        guard availableMonths.contains(month), month != selectedMonth else { return }
+        isAdjustingSelection = true
+        selectedMonth = month
+        selectedYear = month.year
+        periodMode = .month
+        isAdjustingSelection = false
+        refreshOutputs()
+    }
+
     init(
-        budgetViewModel: BudgetViewModel,
+        appBudgetViewModel: AppBudgetViewModel,
         statisticsService: BudgetStatisticsService? = nil,
         calendar: Calendar = .current,
         locale: Locale = .current
@@ -61,7 +85,7 @@ final class HistoryAndStatisticsViewModel: ObservableObject {
         self.statisticsService = statisticsService ?? BudgetStatisticsService(calendar: calendar)
         self.calendar = calendar
         self.locale = locale
-        self.currencyCode = budgetViewModel.settings.currencyCode
+        self.currencyCode = appBudgetViewModel.state?.currencyCode ?? "UAH"
 
         let currentComponents = calendar.dateComponents([.year, .month], from: Date())
         self.selectedMonth = HistoryMonthOption(
@@ -70,27 +94,23 @@ final class HistoryAndStatisticsViewModel: ObservableObject {
         )
         self.selectedYear = currentComponents.year
 
-        bind(to: budgetViewModel)
-        handleHistoryUpdate(
-            events: budgetViewModel.historyEvents,
-            currencyCode: budgetViewModel.settings.currencyCode
-        )
+        bind(to: appBudgetViewModel)
     }
 
-    private func bind(to budgetViewModel: BudgetViewModel) {
-        budgetViewModel.$historyEvents
-            .combineLatest(budgetViewModel.$settings.map(\.currencyCode))
-            .sink { [weak self] events, currencyCode in
-                self?.handleHistoryUpdate(events: events, currencyCode: currencyCode)
+    private func bind(to budgetViewModel: AppBudgetViewModel) {
+        budgetViewModel.$state
+            .sink { [weak self] state in
+                self?.handleHistoryUpdate(state: state)
             }
             .store(in: &cancellables)
     }
 
-    private func handleHistoryUpdate(events: [BudgetHistoryEvent], currencyCode: String) {
-        self.currencyCode = currencyCode
-        allEvents = events.sorted { $0.createdAt > $1.createdAt }
-        availableMonths = statisticsService.availableMonths(from: allEvents)
-        availableYears = statisticsService.availableYears(from: allEvents)
+    private func handleHistoryUpdate(state: AppBudgetState?) {
+        self.currencyCode = state?.currencyCode ?? "UAH"
+        let events = AppBudgetPresentationAdapter.historyEvents(from: state)
+        allEvents = events.filter { $0.isInformational != true }.sorted { $0.createdAt > $1.createdAt }
+        availableMonths = statisticsService.availableMonths(from: allEvents, state: state)
+        availableYears = Array(Set(availableMonths.map(\.year))).sorted(by: >)
         normalizeSelection()
         refreshOutputs()
     }

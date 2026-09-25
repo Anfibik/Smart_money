@@ -3,12 +3,7 @@ import SwiftUI
 struct CategoryHeaderView: View {
     let category: CategoryAllocation
     let currencyCode: String
-    let categoryRemaining: Double
-    let categoryMonthlyExpense: Double
-    let categoryMonthlyIncome: Double
-    let categoryPreviousMonthBalance: Double
     let isExpanded: Bool
-    let useCompactLayout: Bool
     let isInteractive: Bool
     let onTap: () -> Void
 
@@ -16,49 +11,29 @@ struct CategoryHeaderView: View {
         Group {
             if isInteractive {
                 Button(action: onTap) {
-                    if useCompactLayout {
-                        categoryHeader
-                    } else {
-                        fullHeader
-                    }
+                    headerContent
                 }
                 .buttonStyle(NoFlashButtonStyle())
             } else {
-                fullHeader
+                headerContent
             }
         }
     }
 
-    private var categoryHeader: some View {
-        VStack(spacing: categoryUsesSharedPool ? 9 : 0) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(category.type.title)
-                    .font(.headline)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.82)
-
-                Text("\(category.percentage, specifier: "%.0f")%")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-
-                Spacer(minLength: 8)
-
-                Text(currency(categoryRemaining))
-                    .font(.subheadline.weight(.semibold))
-                    .monospacedDigit()
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-
-                Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
-                    .foregroundStyle(.secondary)
-            }
+    private var headerContent: some View {
+        VStack(spacing: categoryUsesSharedPool ? 8 : 0) {
+            titleRow
 
             if categoryUsesSharedPool {
+                budgetSummary
+
                 CategoryBudgetIndicatorView(
                     category: category,
-                    currencyCode: currencyCode
+                    currencyCode: currencyCode,
+                    showsLegend: false,
+                    barHeight: 6
                 )
+                .accessibilityHidden(true)
             }
         }
         .padding(.horizontal, 12)
@@ -66,90 +41,97 @@ struct CategoryHeaderView: View {
         .frame(maxWidth: .infinity)
     }
 
-    private var fullHeader: some View {
-        VStack(spacing: categoryUsesSharedPool ? 10 : 0) {
-            HStack(alignment: .top, spacing: 8) {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(category.type.title)
-                            .font(.headline)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.82)
+    @ViewBuilder
+    private var titleRow: some View {
+        if categoryUsesSharedPool {
+            HStack(spacing: 8) {
+                Text(category.type.title)
+                    .font(.headline)
+                    .foregroundStyle(
+                        categoryHasDeficit ? AppTheme.negative : AppTheme.primaryText
+                    )
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.82)
 
-                        Text("\(category.percentage, specifier: "%.0f")%")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
+                Spacer(minLength: 8)
 
-                    Text(currency(categoryRemaining))
-                        .font(.subheadline.weight(.semibold))
-                        .monospacedDigit()
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.72)
+                if isInteractive {
+                    Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
+                        .foregroundStyle(.secondary)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                Divider()
-                    .overlay(AppTheme.mutedIcon.opacity(0.55))
-                    .frame(height: 62)
-
-                Grid(alignment: .trailing, horizontalSpacing: 4, verticalSpacing: 6) {
-                    metricRow(
-                        label: "Остаток:",
-                        value: currency(categoryPreviousMonthBalance),
-                        color: .secondary
-                    )
-                    metricRow(
-                        label: "Доход:",
-                        value: "+ \(currency(categoryMonthlyIncome))",
-                        color: AppTheme.positive
-                    )
-                    metricRow(
-                        label: "Расход:",
-                        value: "- \(currency(categoryMonthlyExpense))",
-                        color: AppTheme.negative
-                    )
-                }
-                .layoutPriority(1)
             }
+            .accessibilityElement(children: .combine)
+        } else {
+            ZStack {
+                Text(category.type.title)
+                    .font(.headline)
+                    .foregroundStyle(AppTheme.primaryText)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.82)
+                    .frame(maxWidth: .infinity, alignment: .center)
 
-            if categoryUsesSharedPool {
-                CategoryBudgetIndicatorView(
-                    category: category,
-                    currencyCode: currencyCode
-                )
+                if isInteractive {
+                    HStack {
+                        Spacer(minLength: 0)
+                        Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
+                            .foregroundStyle(.secondary)
+                    }
+                }
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 14)
-        .frame(maxWidth: .infinity)
+    }
+
+    private var budgetSummary: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            summaryAmount(
+                "Остаток", value: currency(category.remainingAmount),
+                color: categoryHasDeficit ? AppTheme.negative : AppTheme.primaryText.opacity(0.8),
+                alignment: .leading, fontSize: 12
+            )
+            summaryAmount(
+                "Потрачено", value: "−\(currency(category.monthlyExpenseAmount))",
+                color: AppTheme.warning, alignment: .center
+            )
+            summaryAmount(
+                "Бюджет", value: currency(category.allocatedAmount),
+                color: AppTheme.primaryText.opacity(0.8), alignment: .trailing, fontSize: 12
+            )
+        }
+        .padding(.top, 2)
+    }
+
+    private func summaryAmount(
+        _ title: String, value: String, color: Color,
+        alignment: HorizontalAlignment, fontSize: CGFloat = 14
+    ) -> some View {
+        VStack(alignment: alignment, spacing: 3) {
+            Text(title)
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            Text(value)
+                .font(.system(size: fontSize, weight: .semibold))
+                .foregroundStyle(color)
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+                .allowsTightening(true)
+        }
+        .frame(maxWidth: .infinity, alignment: Alignment(horizontal: alignment, vertical: .top))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(title): \(value)")
     }
 
     private func currency(_ value: Double) -> String {
         AppCurrencyFormatter.string(value, currencyCode: currencyCode)
     }
 
+    private var categoryHasDeficit: Bool {
+        categoryUsesSharedPool && category.remainingAmount < -0.005
+    }
 
     private var categoryUsesSharedPool: Bool {
         category.budgetBehavior == .sharedPool
-    }
-
-    private func metricRow(label: String, value: String, color: Color) -> some View {
-        GridRow {
-            Text(label)
-                .font(.caption)
-                .foregroundStyle(color)
-                .gridColumnAlignment(.trailing)
-
-            Text(value)
-                .font(.caption)
-                .foregroundStyle(color)
-                .monospacedDigit()
-                .lineLimit(1)
-                .minimumScaleFactor(0.72)
-                .gridColumnAlignment(.trailing)
-        }
     }
 }
 

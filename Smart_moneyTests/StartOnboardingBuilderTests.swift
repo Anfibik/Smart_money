@@ -1,9 +1,32 @@
 import XCTest
+@testable import Smart_money
 
-final class StartOnboardingBuilderTests: XCTestCase {
-    func testDebtCardUsesFullDebtAndEmergencyTargetIgnoresDebt() throws {
-        let builder = StartOnboardingBuilder()
-        let input = StartOnboardingInput(
+/// Контракты актуального трёхэкранного онбординга.
+final class CurrentOnboardingBuilderTests: XCTestCase {
+    func testStrategyCanBeRestoredFromItsCategoryDistribution() {
+        for strategy in Smart_money.StartStrategyType.allCases {
+            XCTAssertEqual(
+                Smart_money.StartStrategyType.matching(
+                    categoryPercentages: strategy.categoryPercentages
+                ),
+                strategy
+            )
+        }
+
+        XCTAssertNil(
+            Smart_money.StartStrategyType.matching(
+                categoryPercentages: [
+                    .essentials: 40,
+                    .wants: 30,
+                    .savings: 30
+                ]
+            )
+        )
+    }
+
+    func testNegativeCapitalCreatesNoObligationsAndPreservesEmergencyTarget() throws {
+        let builder = Smart_money.StartOnboardingBuilder()
+        let input = Smart_money.StartOnboardingInput(
             monthlyIncome: 100_000,
             capital: -120_000,
             housingType: .owned,
@@ -11,8 +34,6 @@ final class StartOnboardingBuilderTests: XCTestCase {
             hasCar: false,
             childrenCount: 0,
             petsCount: 0,
-            hasCredit: false,
-            creditMonthlyPayment: 0,
             strategy: .balance
         )
 
@@ -20,24 +41,19 @@ final class StartOnboardingBuilderTests: XCTestCase {
         let savings = try XCTUnwrap(
             preview.configuration.settings.categories.first(where: { $0.type == .savings })
         )
-        let debt = try XCTUnwrap(savings.subcategories.first(where: { $0.systemKey == .debt }))
         let emergencyFund = try XCTUnwrap(
             savings.subcategories.first(where: { $0.systemKey == .emergencyFund })
         )
 
-        XCTAssertEqual(debt.percentage, 100, accuracy: 0.0001)
-        XCTAssertEqual(try XCTUnwrap(debt.minLimit), 120_000, accuracy: 0.0001)
-        XCTAssertEqual(try XCTUnwrap(debt.maxLimit), 120_000, accuracy: 0.0001)
-        XCTAssertEqual(debt.priority, SubcategoryPriorityLevel.high.rawValue)
-        XCTAssertEqual(emergencyFund.priority, SubcategoryPriorityLevel.medium.rawValue)
+        XCTAssertEqual(emergencyFund.priority, Smart_money.SubcategoryPriorityLevel.high.rawValue)
         XCTAssertEqual(emergencyFund.minLimit, emergencyFund.maxLimit)
 
         XCTAssertEqual(preview.configuration.emergencyTarget, 246_000, accuracy: 0.0001)
     }
 
     func testDiscretionaryAndRecommendedCardsHaveNoMandatoryMinimum() {
-        let builder = StartOnboardingBuilder()
-        let input = StartOnboardingInput(
+        let builder = Smart_money.StartOnboardingBuilder()
+        let input = Smart_money.StartOnboardingInput(
             monthlyIncome: 100_000,
             capital: 0,
             housingType: .rented,
@@ -45,15 +61,13 @@ final class StartOnboardingBuilderTests: XCTestCase {
             hasCar: false,
             childrenCount: 0,
             petsCount: 0,
-            hasCredit: false,
-            creditMonthlyPayment: 0,
             strategy: .balance,
-            selectedRecommendationKeys: [.hobby, .investments, .goal],
+            selectedRecommendationKeys: [.hobby, .goal],
             goalTargetAmount: 750_000
         )
 
         let descriptors = builder.onboardingCardDescriptors(for: input)
-        let keysWithoutMandatoryMinimum: Set<SystemSubcategoryKey> = [
+        let keysWithoutMandatoryMinimum: Set<Smart_money.SystemSubcategoryKey> = [
             .shopping,
             .entertainment,
             .hobby,
@@ -63,8 +77,6 @@ final class StartOnboardingBuilderTests: XCTestCase {
             .sport,
             .beauty,
             .subscriptions,
-            .investments,
-            .business,
             .currency,
             .goal
         ]
@@ -73,17 +85,24 @@ final class StartOnboardingBuilderTests: XCTestCase {
             XCTAssertEqual(descriptor.minLimit, 0, accuracy: 0.0001)
         }
 
-        let goal = descriptors.first(where: { $0.systemKey == .goal })
-        XCTAssertEqual(goal?.categoryType, .savings)
-        XCTAssertEqual(goal?.basePercentage, 20)
-        XCTAssertEqual(goal?.priority, .medium)
-        XCTAssertEqual(goal?.isRecommended, true)
-        XCTAssertEqual(goal?.isActive, true)
-        XCTAssertEqual(goal?.maxLimit, 750_000)
+        let goalTemplate = descriptors.first(where: {
+            $0.systemKey == .goal && $0.isRecommended
+        })
+        let activeGoal = descriptors.first(where: {
+            $0.systemKey == .goal && !$0.isRecommended
+        })
+        XCTAssertEqual(goalTemplate?.categoryType, .savings)
+        XCTAssertEqual(goalTemplate?.basePercentage, 0)
+        XCTAssertEqual(goalTemplate?.priority, .medium)
+        XCTAssertEqual(goalTemplate?.isActive, false)
+        XCTAssertNil(goalTemplate?.maxLimit)
+        XCTAssertEqual(activeGoal?.name, "Цель")
+        XCTAssertEqual(activeGoal?.maxLimit, 750_000)
+        XCTAssertNotNil(activeGoal?.accountID)
     }
 
     func testGoalWithoutAmountCannotBecomeActive() {
-        let input = StartOnboardingInput(
+        let input = Smart_money.StartOnboardingInput(
             monthlyIncome: 100_000,
             capital: 0,
             housingType: .owned,
@@ -91,19 +110,18 @@ final class StartOnboardingBuilderTests: XCTestCase {
             hasCar: false,
             childrenCount: 0,
             petsCount: 0,
-            hasCredit: false,
-            creditMonthlyPayment: 0,
             strategy: .capitalGrowth,
             selectedRecommendationKeys: [.goal],
             goalTargetAmount: 0
         )
 
         XCTAssertFalse(input.selectedRecommendationKeys.contains(.goal))
+        XCTAssertTrue(input.goals.isEmpty)
     }
 
     func testPreviewUsesStartingCapitalForInitialDistribution() {
-        let builder = StartOnboardingBuilder()
-        let input = StartOnboardingInput(
+        let builder = Smart_money.StartOnboardingBuilder()
+        let input = Smart_money.StartOnboardingInput(
             monthlyIncome: 10_000,
             capital: 50_000,
             housingType: .rented,
@@ -111,22 +129,17 @@ final class StartOnboardingBuilderTests: XCTestCase {
             hasCar: false,
             childrenCount: 0,
             petsCount: 0,
-            hasCredit: false,
-            creditMonthlyPayment: 0,
             strategy: .capitalGrowth
         )
 
         let preview = builder.buildPreview(input: input)
-
-        XCTAssertEqual(preview.configuration.capitalAppliedToEmergencyFund, 0, accuracy: 0.0001)
         XCTAssertEqual(preview.configuration.initialDistributionAmount, 10_000, accuracy: 0.0001)
-        XCTAssertEqual(preview.configuration.remainingFreeCapital, 40_000, accuracy: 0.0001)
-        XCTAssertTrue(preview.distribution.lastBankAutoDistributions.isEmpty)
+        XCTAssertEqual(preview.distribution.categoryAllocations.reduce(0) { $0 + $1.remainingAmount }, 50_000)
     }
 
     func testInitialFormationPreviewUsesWholeHryvniaAmounts() {
-        let builder = StartOnboardingBuilder()
-        let input = StartOnboardingInput(
+        let builder = Smart_money.StartOnboardingBuilder()
+        let input = Smart_money.StartOnboardingInput(
             monthlyIncome: 120_000.02,
             capital: 399_999.51,
             housingType: .rented,
@@ -134,8 +147,6 @@ final class StartOnboardingBuilderTests: XCTestCase {
             hasCar: true,
             childrenCount: 1,
             petsCount: 1,
-            hasCredit: true,
-            creditMonthlyPayment: 7_500.75,
             strategy: .stability,
             selectedRecommendationKeys: [.currency],
             foreignCurrencyAmount: 1_234.56
@@ -145,13 +156,10 @@ final class StartOnboardingBuilderTests: XCTestCase {
         let distribution = preview.distribution
 
         XCTAssertWholeHryvnia(distribution.income)
-        XCTAssertWholeHryvnia(distribution.bankAmount)
         XCTAssertWholeHryvnia(preview.configuration.input.monthlyIncome)
-        XCTAssertWholeHryvnia(preview.configuration.remainingFreeCapital)
 
         for category in distribution.categoryAllocations {
             XCTAssertWholeHryvnia(category.allocatedAmount)
-            XCTAssertWholeHryvnia(category.lastIncomeToBankAmount)
             XCTAssertWholeHryvnia(category.deficitAmount)
 
             for subcategory in category.subcategoryAllocations {

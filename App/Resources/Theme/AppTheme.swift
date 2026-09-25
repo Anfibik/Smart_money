@@ -12,6 +12,7 @@ enum AppTheme {
     private static let cyan = UIColor(red: 0.545, green: 0.914, blue: 0.992, alpha: 1.0) // #8BE9FD
     private static let green = UIColor(red: 0.314, green: 0.980, blue: 0.482, alpha: 1.0) // #50FA7B
     private static let orange = UIColor(red: 1.000, green: 0.722, blue: 0.424, alpha: 1.0) // #FFB86C
+    private static let yellowColor = UIColor(red: 0.945, green: 0.980, blue: 0.549, alpha: 1.0) // #F1FA8C
     private static let red = UIColor(red: 1.000, green: 0.333, blue: 0.333, alpha: 1.0) // #FF5555
     private static let pink = UIColor(red: 1.000, green: 0.475, blue: 0.776, alpha: 1.0) // #FF79C6
 
@@ -53,6 +54,10 @@ enum AppTheme {
 
     static var warning: Color {
         fixed(orange)
+    }
+
+    static var yellow: Color {
+        fixed(yellowColor)
     }
 
     static var info: Color {

@@ -90,12 +90,9 @@ struct SystemCardCatalog {
         definition(.beauty, .wants, "Косметика, уход, салоны и процедуры", 5, 0, .medium, .recommended),
         definition(.subscriptions, .wants, "Сервисы, приложения и регулярные подписки", 5, 0, .medium, .recommended),
         definition(.emergencyFund, .savings, "Финансовая подушка на 6 месяцев проживания", 50, 0, .high, .active),
-        definition(.debt, .savings, "Создаётся при отрицательном капитале", 100, 0, .high, .conditional),
-        definition(.credit, .savings, "Создаётся при наличии ежемесячного платежа", 10, 0, .medium, .conditional),
-        definition(.investments, .savings, "Инвестиционные цели и долгосрочный рост капитала", 10, 0, .medium, .recommended),
-        definition(.business, .savings, "Запуск и развитие собственного дела", 20, 0, .medium, .recommended),
-        definition(.currency, .savings, "Валютные накопления", 0, 0, .medium, .recommended, .manualOnly),
-        definition(.goal, .savings, "Крупная цель: квартира, дом, автомобиль или обучение ребёнка", 20, 0, .medium, .recommended)
+        definition(.currency, .savings, "Валютные накопления", 0, 0, .medium, .active, .manualOnly),
+        definition(.goal, .savings, "Крупная цель: квартира, дом, автомобиль или обучение ребёнка", 0, 0, .medium, .recommended),
+        definition(.savings, .savings, "Остаток финансов после достижения остальных целей", 0, 0, .low, .active, .manualOnly)
     ]
 
     private static func definition(

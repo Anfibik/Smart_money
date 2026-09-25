@@ -1,9 +1,11 @@
 import SwiftUI
 
 struct StartOnboardingFlowView: View {
-    let onComplete: (StartOnboardingConfiguration) -> Void
+    let onComplete: (StartOnboardingPreview) -> Void
 
     @State private var currentStep = 1
+    @State private var baseCurrency: BaseCurrencyType = .uah
+    @State private var isBaseCurrencyPickerPresented = false
     @State private var monthlyIncomeInput = ""
     @State private var capitalInput = ""
     @State private var housingType: SetupHousingType = .rented
@@ -12,17 +14,14 @@ struct StartOnboardingFlowView: View {
     @State private var hasPartner = false
     @State private var childrenCount = 0
     @State private var petsCount = 0
-    @State private var hasCredit = false
-    @State private var creditPaymentInput = ""
     @State private var strategy: StartStrategyType = .stability
     @State private var selectedRecommendationKeys: Set<SystemSubcategoryKey> = Set(
         SystemCardCatalog.standard
             .recommendedDefinitions(for: .wants)
             .map(\.systemKey)
     )
-    @State private var capitalCoveragePolicy: FreeCapitalCoveragePolicy = .none
-    @State private var goalTargetAmountInput = ""
-    @State private var isGoalTargetPromptPresented = false
+    @State private var goals: [StartGoalInput] = []
+    @State private var isGoalEditorPresented = false
     @State private var hasForeignCurrency = false
     @State private var foreignCurrency: ForeignCurrencyType = .usd
     @State private var foreignCurrencyAmountInput = "0"
@@ -30,7 +29,6 @@ struct StartOnboardingFlowView: View {
     @State private var isForeignCurrencyPickerPresented = false
 
     private let builder = StartOnboardingBuilder()
-    private let capitalCoveragePlanner = StartCapitalCoveragePlanner()
 
     private var steps: [StartOnboardingStep] { StartOnboardingStep.steps }
     private var stepCount: Int { steps.count }
@@ -65,28 +63,15 @@ struct StartOnboardingFlowView: View {
             .background(AppTheme.appBackground.ignoresSafeArea())
             .navigationTitle("Стартовая настройка")
             .navigationBarTitleDisplayMode(.inline)
-            .alert("Сумма цели", isPresented: $isGoalTargetPromptPresented) {
-                TextField("Например, 500 000", text: $goalTargetAmountInput)
-                    .keyboardType(.decimalPad)
-
-                Button("Отмена", role: .cancel) {
-                    goalTargetAmountInput = ""
+            .sheet(isPresented: $isGoalEditorPresented) {
+                GoalCreationSheetView(currencyCode: baseCurrency.rawValue) { name, target in
+                    goals.append(StartGoalInput(name: name, targetAmount: target))
                 }
-
-                Button("Добавить") {
-                    guard parsedDouble(goalTargetAmountInput) > 0 else { return }
-                    withAnimation(.easeInOut(duration: 0.2)) {
-                        _ = selectedRecommendationKeys.insert(.goal)
-                    }
-                }
-                .disabled(parsedDouble(goalTargetAmountInput) <= 0)
-            } message: {
-                Text("Укажите полную стоимость цели. Эта сумма станет максимумом карточки.")
             }
-            .onChange(of: goalTargetAmountInput) { _, newValue in
-                let sanitized = CurrencyInputFormatter.sanitized(newValue)
-                if goalTargetAmountInput != sanitized {
-                    goalTargetAmountInput = sanitized
+            .onChange(of: baseCurrency) { _, code in
+                if foreignCurrency.rawValue == code.rawValue {
+                    foreignCurrency = ForeignCurrencyType.available(excluding: code.rawValue)[0]
+                    foreignCurrencyAmountInput = "0"
                 }
             }
             .onChange(of: hasForeignCurrency) { _, isEnabled in
@@ -96,11 +81,22 @@ struct StartOnboardingFlowView: View {
                 }
             }
             .confirmationDialog(
+                "Выберите валюту приложения",
+                isPresented: $isBaseCurrencyPickerPresented,
+                titleVisibility: .visible
+            ) {
+                ForEach(BaseCurrencyType.allCases) { currency in
+                    Button(currency.displayName) {
+                        baseCurrency = currency
+                    }
+                }
+            }
+            .confirmationDialog(
                 "Выберите валюту",
                 isPresented: $isForeignCurrencyPickerPresented,
                 titleVisibility: .visible
             ) {
-                ForEach(ForeignCurrencyType.allCases) { currency in
+                ForEach(ForeignCurrencyType.available(excluding: baseCurrency.rawValue)) { currency in
                     Button(currency.displayName) {
                         foreignCurrency = currency
                     }
@@ -124,7 +120,7 @@ struct StartOnboardingFlowView: View {
 
             Text(stepTitle)
                 .font(.title2.weight(.semibold))
-                .frame(maxWidth: .infinity, alignment: isStrategyStep ? .center : .leading)
+                .frame(maxWidth: .infinity, alignment: contentStep == .finances ? .leading : .center)
 
             if !isStrategyStep && contentStep != .finances {
                 Text(stepDescription)
@@ -141,55 +137,51 @@ struct StartOnboardingFlowView: View {
     private var financesStep: some View {
         VStack(alignment: .leading, spacing: 14) {
             fieldCard {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Валюта приложения")
+                        .font(.subheadline.weight(.medium))
+
+                    Button {
+                        isBaseCurrencyPickerPresented = true
+                    } label: {
+                        HStack(spacing: 8) {
+                            Text(baseCurrency.displayName)
+                            Spacer(minLength: 8)
+                            Text(AppCurrencyFormatter.symbol(for: baseCurrency.rawValue))
+                                .foregroundStyle(AppTheme.secondaryText)
+                            Image(systemName: "chevron.up.chevron.down")
+                                .font(.caption.weight(.semibold))
+                        }
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(AppTheme.accent)
+                        .padding(.horizontal, 14)
+                        .frame(maxWidth: .infinity, minHeight: 50)
+                        .background(AppTheme.cardBackground)
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Валюта приложения")
+                    .accessibilityValue(baseCurrency.displayName)
+                }
+
                 inputField(
-                    title: "Средний доход за месяц*",
+                    title: "Ваш доход за месяц",
                     text: $monthlyIncomeInput,
                     prompt: "Например, 120 000",
                     autoFocus: true
                 )
 
                 inputField(
-                    title: "Текущий капитал / долг*",
+                    title: "Текущий капитал",
                     text: $capitalInput,
                     prompt: "Например, 50 000 или -20 000",
                     allowsNegative: true,
-                    caption: "Отрицательное значение будет учтено как долг."
-                )
-
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Тип жилья*")
-                        .font(.subheadline.weight(.medium))
-
-                    Picker("Тип жилья", selection: $housingType) {
-                        ForEach(SetupHousingType.allCases) { type in
-                            Text(type.title).tag(type)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                }
-
-                inputField(
-                    title: "\(housingType.costTitle)*",
-                    text: $housingCostInput,
-                    prompt: "Ежемесячная сумма"
+                    caption: "При отрицательном капитале стартовый бюджет будет нулевым."
                 )
 
                 onboardingFieldsDivider
-                familyFields
-                onboardingFieldsDivider
 
                 VStack(alignment: .leading, spacing: 8) {
-                    Toggle("Кредит", isOn: $hasCredit)
-                        .font(.subheadline.weight(.medium))
-
-                    if hasCredit {
-                        inputField(
-                            title: "Ежемесячный платеж по кредиту*",
-                            text: $creditPaymentInput,
-                            prompt: "Например, 15 000"
-                        )
-                    }
-
                     Toggle("Наличие валюты", isOn: $hasForeignCurrency)
                         .font(.subheadline.weight(.medium))
 
@@ -225,6 +217,29 @@ struct StartOnboardingFlowView: View {
                     }
                 }
 
+                onboardingFieldsDivider
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Тип жилья")
+                        .font(.subheadline.weight(.medium))
+
+                    Picker("Тип жилья", selection: $housingType) {
+                        ForEach(SetupHousingType.allCases) { type in
+                            Text(type.title).tag(type)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                }
+
+                inputField(
+                    title: housingType.costTitle,
+                    text: $housingCostInput,
+                    prompt: "Ежемесячная сумма"
+                )
+
+                onboardingFieldsDivider
+                familyFields
+
                 if housingCostExceedsIncome {
                     validationText("Затраты на жильё не могут превышать средний доход за месяц.")
                 }
@@ -234,11 +249,6 @@ struct StartOnboardingFlowView: View {
                 }
             }
 
-        }
-        .onChange(of: hasCredit) { _, newValue in
-            if !newValue {
-                creditPaymentInput = ""
-            }
         }
     }
 
@@ -281,7 +291,8 @@ struct StartOnboardingFlowView: View {
                             allocation: allocation,
                             descriptors: descriptors.filter {
                                 $0.categoryType == budget.type && $0.isVisible
-                            }
+                            },
+                            recommendedEmergencyTarget: preview.configuration.emergencyTarget
                         )
                     }
                 }
@@ -297,19 +308,12 @@ struct StartOnboardingFlowView: View {
             if let preview {
                 sharedCategoryBudgetsResultCard(preview: preview)
             } else {
-                summarySectionCard(
-                    title: "Распределение бюджета",
-                    systemImage: "rectangle.3.group.fill"
-                ) {
+                summarySectionCard {
                     strategySelectionControls
                     validationText("Не удалось рассчитать распределение бюджета.")
                 }
             }
 
-            if let preview, let capitalCoveragePlan {
-                freeCapitalResultCard(plan: capitalCoveragePlan, configuration: preview.configuration)
-                emergencyFundCard(preview: preview)
-            }
         }
     }
 
@@ -366,10 +370,7 @@ struct StartOnboardingFlowView: View {
     ) -> some View {
         let sharedAllocations = preview.distribution.categoryAllocations
 
-        return summarySectionCard(
-            title: "Распределение бюджета",
-            systemImage: "rectangle.3.group.fill"
-        ) {
+        return summarySectionCard {
             strategySelectionControls
             summaryDivider
 
@@ -388,10 +389,9 @@ struct StartOnboardingFlowView: View {
 
                     CategoryBudgetIndicatorView(
                         category: allocation,
-                        currencyCode: "UAH",
+                        currencyCode: baseCurrency.rawValue,
                         showsSpentAmount: false,
-                        showsLegend: false,
-                        reserveLabel: "Жилье"
+                        showsLegend: false
                     )
 
                     Text(onboardingCategoryDescription(allocation.type))
@@ -419,133 +419,16 @@ struct StartOnboardingFlowView: View {
         }
     }
 
-    private func emergencyFundCard(preview: StartOnboardingPreview) -> some View {
-        let target = max(0, preview.configuration.emergencyTarget)
-        let currentAmount = emergencyFundAmount(in: preview)
-        let remaining = max(0, target - currentAmount)
-        let progress = target > 0 ? min(1, currentAmount / target) : 1
-
-        return summarySectionCard(
-            title: "Финансовая Подушка",
-            systemImage: "shield.fill"
-        ) {
-            VStack(alignment: .leading, spacing: 7) {
-                HStack {
-                    Text(currency(currentAmount))
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(currentAmount > 0.01 ? AppTheme.primaryText : .secondary)
-                    Spacer()
-                    Text(currency(target))
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                }
-
-                ProgressView(value: progress)
-                    .tint(remaining > 0.01 ? AppTheme.warning : AppTheme.positive)
-            }
-
-            summaryDivider
-            summaryValueRow(
-                "Осталось накопить",
-                currency(remaining),
-                valueColor: remaining > 0.01 ? AppTheme.warning : AppTheme.positive,
-                isEmphasized: true
-            )
-
-        }
-    }
-
-    private func freeCapitalResultCard(
-        plan: StartCapitalCoveragePlan,
-        configuration: StartOnboardingConfiguration
-    ) -> some View {
-        summarySectionCard(
-            title: "Свободный капитал",
-            systemImage: "banknote.fill"
-        ) {
-            Text(currency(plan.projectedRemainingFreeCapital))
-                .font(.system(.title, design: .rounded, weight: .bold))
-                .foregroundStyle(
-                    plan.projectedRemainingFreeCapital > 0.01
-                        ? AppTheme.positive
-                        : AppTheme.secondaryText
-                )
-
-            if configuration.initialDistributionShortfall > 0.01 {
-                Text(
-                    "Стартовое распределение ограничено текущим капиталом: "
-                    + "распределится \(currency(configuration.initialDistributionAmount)) "
-                    + "из \(currency(configuration.input.monthlyIncome)). "
-                    + "Не хватает \(currency(configuration.initialDistributionShortfall))."
-                )
-                .font(.caption)
-                .foregroundStyle(AppTheme.warning)
-                .fixedSize(horizontal: false, vertical: true)
-            }
-
-            Text("Ваш остаток денег после распределения по категориям. Пополните финансовую подушку или оставьте для свободного пользования.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            Toggle("Пополнить", isOn: Binding(
-                get: { capitalCoveragePolicy.coversEmergencyFund },
-                set: { capitalCoveragePolicy = $0 ? .emergencyFundOnly : .none }
-            ))
-            .tint(AppTheme.accent)
-            .disabled(!plan.hasEmergencyFundDeficit || plan.availableFreeCapital <= 0.01)
-            .accessibilityLabel("Пополнить финансовую подушку")
-
-        }
-    }
-
-    private func emergencyFundAmount(
-        in preview: StartOnboardingPreview
-    ) -> Double {
-        preview.distribution.categoryAllocations
-            .first(where: { $0.type == .savings })?
-            .subcategoryAllocations
-            .first(where: { $0.systemKey == .emergencyFund })?
-            .remainingAmount ?? 0
-    }
-
     private func summarySectionCard<Content: View>(
-        title: String,
-        systemImage: String,
         @ViewBuilder content: () -> Content
     ) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label(title, systemImage: systemImage)
-                .font(.headline)
-
             content()
         }
         .padding()
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(AppTheme.panelBackground)
         .clipShape(RoundedRectangle(cornerRadius: 16))
-    }
-
-    private func summaryValueRow(
-        _ title: String,
-        _ value: String,
-        valueColor: Color = .primary,
-        isEmphasized: Bool = false
-    ) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 16) {
-            Text(title)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-
-            Spacer(minLength: 12)
-
-            Text(value)
-                .font(isEmphasized ? .headline : .subheadline.weight(.semibold))
-                .foregroundStyle(valueColor)
-                .multilineTextAlignment(.trailing)
-                .lineLimit(1)
-                .minimumScaleFactor(0.72)
-        }
     }
 
     private var summaryDivider: some View {
@@ -556,12 +439,19 @@ struct StartOnboardingFlowView: View {
     private func onboardingCategorySection(
         budget: StartCategoryBudget,
         allocation: CategoryAllocation,
-        descriptors: [StartSystemCardDescriptor]
+        descriptors: [StartSystemCardDescriptor],
+        recommendedEmergencyTarget: Double
     ) -> some View {
         let displayedCards = descriptors.map { descriptor in
             OnboardingDisplayedCard(
                 descriptor: descriptor,
-                allocation: allocation.subcategoryAllocations.first(where: { $0.systemKey == descriptor.systemKey })
+                allocation: descriptor.accountID.flatMap { accountID in
+                    allocation.subcategoryAllocations.first(where: { $0.id == accountID })
+                } ?? (descriptor.systemKey == .goal
+                    ? nil
+                    : allocation.subcategoryAllocations.first(where: {
+                        $0.systemKey == descriptor.systemKey
+                    }))
             )
         }
         let activeCards = displayedCards.filter { !$0.descriptor.isRecommended || $0.descriptor.isActive }
@@ -571,28 +461,20 @@ struct StartOnboardingFlowView: View {
             : activeCards + recommendedCards
 
         return VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text(budget.type.title)
-                    .font(.headline)
+            Text(budget.type.title)
+                .font(.headline)
+                .frame(maxWidth: .infinity, alignment: .center)
 
-                Spacer()
-
-                Text(currency(budget.monthlyAmount))
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(AppTheme.accent)
-            }
-
-            if budget.type == .wants {
-                Text("Нажатием удалите ненужные категории")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
+            Text(onboardingCardsDescription(budget.type))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
 
             if !orderedCards.isEmpty {
                 VStack(alignment: .leading, spacing: 10) {
 
                     ForEach(orderedCards) { card in
-                        onboardingSubcategoryCard(card)
+                        onboardingSubcategoryCard(card, recommendedEmergencyTarget: recommendedEmergencyTarget)
                     }
                 }
             }
@@ -602,7 +484,10 @@ struct StartOnboardingFlowView: View {
         .clipShape(RoundedRectangle(cornerRadius: 14))
     }
 
-    private func onboardingSubcategoryCard(_ card: OnboardingDisplayedCard) -> some View {
+    private func onboardingSubcategoryCard(
+        _ card: OnboardingDisplayedCard,
+        recommendedEmergencyTarget: Double
+    ) -> some View {
         let descriptor = card.descriptor
         let allocation = card.allocation
         let isInactiveRecommendation = descriptor.isRecommended && !descriptor.isActive
@@ -621,47 +506,50 @@ struct StartOnboardingFlowView: View {
             }
 
             VStack(alignment: .leading, spacing: 6) {
-                if descriptor.moneyBehavior != .expenseTracker {
+                if descriptor.systemKey == .emergencyFund {
+                    Text(currency(recommendedEmergencyTarget))
+                        .font(.subheadline.weight(.semibold))
+                        .fixedSize(horizontal: false, vertical: true)
+                } else if descriptor.moneyBehavior != .expenseTracker {
                     Text(cardCurrency(allocation?.allocatedAmount ?? 0, descriptor: descriptor))
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(isInactiveRecommendation ? .secondary : .primary)
                 }
 
-                Text(descriptor.systemKey == .currency
+                Text(descriptor.systemKey == .emergencyFund
+                    ? "Финансовая подушка, покрывающая Ваши основные потребности на 6 месяцев. Данная сумма рекомендуемая, на основе Ваших ответов."
+                    : descriptor.systemKey == .currency
                     ? "Валютные накопления"
                     : (descriptor.note ?? " "))
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                    .lineLimit(2)
+                    .lineLimit(descriptor.systemKey == .emergencyFund ? nil : 2)
                     .frame(maxWidth: .infinity, minHeight: 34, alignment: .topLeading)
             }
         }
         .padding()
         .background(AppTheme.cardBackground)
         .clipShape(RoundedRectangle(cornerRadius: 14))
-        .overlay {
-            if descriptor.systemKey == .housing {
-                RoundedRectangle(cornerRadius: 14)
-                    .stroke(AppTheme.warning.opacity(0.6), lineWidth: 1)
-            }
-        }
         .opacity(isInactiveRecommendation ? 0.6 : 1)
         .contentShape(RoundedRectangle(cornerRadius: 14))
         .onTapGesture {
+            if descriptor.systemKey == .goal, let accountID = descriptor.accountID {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    goals.removeAll { $0.id == accountID }
+                }
+                return
+            }
+
             guard descriptor.isRecommended else { return }
 
             if descriptor.systemKey == .goal, !descriptor.isActive {
-                goalTargetAmountInput = ""
-                isGoalTargetPromptPresented = true
+                isGoalEditorPresented = true
                 return
             }
 
             withAnimation(.easeInOut(duration: 0.2)) {
                 if descriptor.isActive {
                     selectedRecommendationKeys.remove(descriptor.systemKey)
-                    if descriptor.systemKey == .goal {
-                        goalTargetAmountInput = ""
-                    }
                 } else {
                     selectedRecommendationKeys.insert(descriptor.systemKey)
                 }
@@ -704,8 +592,8 @@ struct StartOnboardingFlowView: View {
             } else {
                 let canStart = preview != nil
                 Button {
-                    if let configuration = preview?.configuration {
-                        onComplete(configuration)
+                    if let preview {
+                        onComplete(builder.buildPreview(input: preview.configuration.input, finalizesBudget: true))
                     }
                 } label: {
                     primaryFooterLabel("Начать")
@@ -745,7 +633,7 @@ struct StartOnboardingFlowView: View {
         title: String,
         text: Binding<String>,
         prompt: String,
-        currencyCode: String = "UAH",
+        currencyCode: String? = nil,
         allowsNegative: Bool = false,
         autoFocus: Bool = false,
         caption: String? = nil,
@@ -759,7 +647,7 @@ struct StartOnboardingFlowView: View {
             CurrencyInput(
                 text: text,
                 placeholder: prompt,
-                currencyCode: currencyCode,
+                currencyCode: currencyCode ?? baseCurrency.rawValue,
                 allowsNegative: allowsNegative,
                 style: .card,
                 autoFocus: autoFocus,
@@ -785,13 +673,24 @@ struct StartOnboardingFlowView: View {
     private var stepTitle: String {
         switch contentStep {
         case .finances: return "Ваши данные"
-        case .strategy: return "Выбор стратегии"
-        case .cards: return "Карточки расходов"
+        case .strategy: return "Выбор финансовой стратегии"
+        case .cards: return "Категории расходов"
         }
     }
 
     private var stepDescription: String {
-        "Выберите карточки, по которым хотите видеть расходы. Деньги останутся в категориях до момента траты."
+        "Ниже карточки расходов, отсортированные по трём ключевым категориям."
+    }
+
+    private func onboardingCardsDescription(_ type: ExpenseCategoryType) -> String {
+        switch type {
+        case .essentials:
+            return "Фиксированные карточки на основе Ваших ответов ранее."
+        case .wants:
+            return "Нажатием скройте ненужные карточки из предлагаемых."
+        case .savings:
+            return "Нажатием добавьте из предлагаемых нужные Вам карточки."
+        }
     }
 
     private var isStepOneValid: Bool {
@@ -807,18 +706,11 @@ struct StartOnboardingFlowView: View {
     }
 
     private var isStepTwoValid: Bool {
-        if hasCredit && parsedDouble(creditPaymentInput) <= 0 {
-            return false
-        }
-
-        return true
+        resolvedInput.hasValidAmounts
     }
 
     private var stepTwoValidationMessage: String {
-        if hasCredit && parsedDouble(creditPaymentInput) <= 0 {
-            return "Введите ежемесячный платеж по кредиту."
-        }
-        return ""
+        "Проверьте суммы: максимум 1 000 000 000. Валюта накоплений должна отличаться от основной."
     }
 
     private var canAdvance: Bool {
@@ -830,30 +722,13 @@ struct StartOnboardingFlowView: View {
 
     private var preview: StartOnboardingPreview? {
         guard isStepOneValid, isStepTwoValid else { return nil }
-        return builder.buildPreview(
-            input: resolvedInput,
-            capitalCoveragePolicy: capitalCoveragePolicy
-        )
-    }
-
-    private var uncoveredPreview: StartOnboardingPreview? {
-        guard isStepOneValid, isStepTwoValid else { return nil }
-        return builder.buildPreview(
-            input: resolvedInput,
-            capitalCoveragePolicy: .none
-        )
-    }
-
-    private var capitalCoveragePlan: StartCapitalCoveragePlan? {
-        guard let uncoveredPreview, let preview else { return nil }
-        return capitalCoveragePlanner.makePlan(
-            uncoveredPreview: uncoveredPreview,
-            projectedPreview: preview
-        )
+        let result = builder.buildPreview(input: resolvedInput, finalizesBudget: false)
+        return result.validationMessage == nil ? result : nil
     }
 
     private var resolvedInput: StartOnboardingInput {
         StartOnboardingInput(
+            baseCurrency: baseCurrency,
             monthlyIncome: parsedDouble(monthlyIncomeInput),
             capital: parsedDouble(capitalInput),
             housingType: housingType,
@@ -862,11 +737,9 @@ struct StartOnboardingFlowView: View {
             hasPartner: hasPartner,
             childrenCount: childrenCount,
             petsCount: petsCount,
-            hasCredit: hasCredit,
-            creditMonthlyPayment: parsedDouble(creditPaymentInput),
             strategy: strategy,
             selectedRecommendationKeys: Array(selectedRecommendationKeys).sorted { $0.rawValue < $1.rawValue },
-            goalTargetAmount: parsedDouble(goalTargetAmountInput),
+            goals: goals,
             foreignCurrency: foreignCurrency,
             foreignCurrencyAmount: hasForeignCurrency
                 ? parsedDouble(foreignCurrencyAmountInput)
@@ -879,7 +752,7 @@ struct StartOnboardingFlowView: View {
     }
 
     private func currency(_ value: Double) -> String {
-        AppCurrencyFormatter.string(value, currencyCode: "UAH")
+        AppCurrencyFormatter.string(value, currencyCode: baseCurrency.rawValue)
     }
 
     private func cardCurrency(
@@ -888,7 +761,7 @@ struct StartOnboardingFlowView: View {
     ) -> String {
         AppCurrencyFormatter.string(
             value,
-            currencyCode: descriptor.balanceCurrencyCode ?? "UAH"
+            currencyCode: descriptor.balanceCurrencyCode ?? baseCurrency.rawValue
         )
     }
 

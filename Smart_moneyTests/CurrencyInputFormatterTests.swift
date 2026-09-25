@@ -1,4 +1,5 @@
 import XCTest
+@testable import Smart_money
 
 final class CurrencyInputFormatterTests: XCTestCase {
     func testSanitizedInputGroupsThousandsAndUsesComma() {
@@ -46,6 +47,18 @@ final class CurrencyInputFormatterTests: XCTestCase {
             CurrencyInputFormatter.value(from: "-500", allowsNegative: false),
             500,
             accuracy: 0.0001
+        )
+    }
+
+    func testBaseCurrencyCatalogAddsHryvniaAndBelarusianRuble() {
+        XCTAssertEqual(BaseCurrencyType.allCases.map(\.rawValue), [
+            "UAH", "USD", "EUR", "GBP", "CHF", "PLN", "CAD", "JPY", "CNY", "RUB", "BYN"
+        ])
+        XCTAssertEqual(AppCurrencyFormatter.symbol(for: "UAH"), "₴")
+        XCTAssertEqual(AppCurrencyFormatter.symbol(for: "BYN"), "Br")
+        XCTAssertEqual(
+            AppCurrencyFormatter.string(1_234.5, currencyCode: "BYN"),
+            "1 234,50 Br"
         )
     }
 }

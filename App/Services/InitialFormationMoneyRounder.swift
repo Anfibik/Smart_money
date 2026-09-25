@@ -1,60 +1,45 @@
 import Foundation
 
+/// Whole-unit rounding is only used when initially forming the budget.
+/// Largest remainders preserve the total; foreign currencies are never mixed in.
 enum InitialFormationMoneyRounder {
-    static func roundAllocations(
-        settings: BudgetSettings,
-        allocations: inout [UUID: Double]
-    ) {
-        for category in settings.categories {
-            let automaticCards = category.subcategories
-                .filter(\.participatesInAutomaticAllocation)
-            roundCategoryAllocations(
-                subcategories: automaticCards,
-                allocations: &allocations
-            )
-
-            for subcategory in category.subcategories where !subcategory.participatesInAutomaticAllocation {
-                guard let amount = allocations[subcategory.id] else { continue }
-                allocations[subcategory.id] = max(0, amount.rounded())
-            }
+    static func roundState(_ state: inout AppBudgetState) {
+        let domesticIndices = state.finance.accounts.indices.filter {
+            !state.finance.accounts[$0].kind.usesForeignCurrency
+        }
+        let financeAmount = domesticIndices.reduce(state.finance.unallocatedAmount) {
+            $0 + state.finance.accounts[$1].balanceAmount
+        }
+        let totals = rounded([
+            state.essentials.availableAmount, state.wants.availableAmount,
+            financeAmount
+        ])
+        state.essentials.availableAmount = totals[0]
+        state.wants.availableAmount = totals[1]
+        let financeAmounts = rounded(
+            domesticIndices.map { state.finance.accounts[$0].balanceAmount }
+                + [state.finance.unallocatedAmount],
+            total: totals[2]
+        )
+        for (position, index) in domesticIndices.enumerated() {
+            state.finance.accounts[index].balanceAmount = financeAmounts[position]
+        }
+        state.finance.unallocatedAmount = financeAmounts.last ?? 0
+        for index in state.finance.accounts.indices where state.finance.accounts[index].kind.usesForeignCurrency {
+            state.finance.accounts[index].balanceAmount.round()
         }
     }
 
-    private static func roundCategoryAllocations(
-        subcategories: [Subcategory],
-        allocations: inout [UUID: Double]
-    ) {
-        guard !subcategories.isEmpty else { return }
-
-        let source = subcategories.map { subcategory in
-            (
-                id: subcategory.id,
-                amount: max(0, allocations[subcategory.id, default: 0])
-            )
+    private static func rounded(_ amounts: [Double], total: Double? = nil) -> [Double] {
+        var result = amounts.map { floor(max(0, $0)) }
+        let target = total ?? amounts.reduce(0, +).rounded()
+        let count = max(0, Int((target - result.reduce(0, +)).rounded()))
+        let indices = amounts.indices.sorted {
+            let left = amounts[$0] - result[$0]
+            let right = amounts[$1] - result[$1]
+            return abs(left - right) > 0.0001 ? left > right : $0 < $1
         }
-        let targetTotal = source.reduce(0.0) { $0 + $1.amount }.rounded()
-        var roundedByID = Dictionary(
-            uniqueKeysWithValues: source.map { ($0.id, floor($0.amount)) }
-        )
-        let flooredTotal = roundedByID.values.reduce(0, +)
-        var unitsToAdd = max(0, Int(targetTotal - flooredTotal))
-
-        let remainderOrder = source.sorted { lhs, rhs in
-            let lhsRemainder = lhs.amount - floor(lhs.amount)
-            let rhsRemainder = rhs.amount - floor(rhs.amount)
-            if abs(lhsRemainder - rhsRemainder) > 0.0001 {
-                return lhsRemainder > rhsRemainder
-            }
-            return lhs.id.uuidString < rhs.id.uuidString
-        }
-
-        for item in remainderOrder where unitsToAdd > 0 {
-            roundedByID[item.id, default: 0] += 1
-            unitsToAdd -= 1
-        }
-
-        for item in source {
-            allocations[item.id] = roundedByID[item.id, default: 0]
-        }
+        for index in indices.prefix(count) { result[index] += 1 }
+        return result
     }
 }

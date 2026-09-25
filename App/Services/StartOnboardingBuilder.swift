@@ -24,152 +24,80 @@ struct StartOnboardingBuilder {
         static let pets = 0.02
     }
 
-    private let allocationEngine: BudgetAllocationEngine
     private let cardCatalog: SystemCardCatalog
 
-    init(
-        allocationEngine: BudgetAllocationEngine = BudgetAllocationEngine(),
-        cardCatalog: SystemCardCatalog = .standard
-    ) {
-        self.allocationEngine = allocationEngine
+    init(cardCatalog: SystemCardCatalog = .standard) {
         self.cardCatalog = cardCatalog
     }
 
     func buildPreview(
         input: StartOnboardingInput,
-        capitalCoveragePolicy: FreeCapitalCoveragePolicy = .none
+        finalizesBudget: Bool = true
     ) -> StartOnboardingPreview {
+        guard input.hasValidAmounts else { return failedPreview(input: input, message: BudgetInputLimit.message) }
         let input = input.roundedForInitialFormation()
         let categoryBudgets = buildCategoryBudgets(for: input)
         let settings = buildSettings(for: input, categoryBudgets: categoryBudgets)
+        let period = BudgetPeriod(date: Date())
 
-        var categoryTargetBaselineByID = Dictionary(
-            uniqueKeysWithValues: settings.categories.map { ($0.id, 0.0) }
-        )
-        var categoryPoolAvailableByID = Dictionary(
-            uniqueKeysWithValues: settings.categories.map { ($0.id, 0.0) }
-        )
-        var categoryReserveAvailableByID = Dictionary(
-            uniqueKeysWithValues: settings.categories.compactMap { category in
-                category.reserve == nil ? nil : (category.id, 0.0)
+        // Каталог формируется тем же способом, что и при подтверждении.
+        // Сохранения и история в расчёте предпросмотра не участвуют.
+        do {
+            var state = try OnboardingBudgetStateFactory().makeUnfundedState(settings: settings, for: period)
+            let initialAmount = finalizesBudget ? min(input.monthlyIncome, input.positiveCapital) : input.monthlyIncome
+            if let index = state.finance.accounts.firstIndex(where: { $0.kind == .currencySavings }) {
+                state.finance.accounts[index].balanceAmount = input.foreignCurrencyAmount
             }
-        )
-        var allocatedBySubcategoryID = Dictionary(
-            uniqueKeysWithValues: settings.categories.flatMap { category in
-                category.subcategories.map { ($0.id, 0.0) }
+            if initialAmount > 0 {
+                try CoreBudgetEngine().distributeIncome(initialAmount, for: period, in: &state)
+                try FinanceEngine().distributeAvailableIncome(in: &state, finalizesRemainder: false)
             }
-        )
-        seedManualBalances(
-            input: input,
-            settings: settings,
-            allocatedBySubcategoryID: &allocatedBySubcategoryID
-        )
-        var lastIncomeToBankByCategoryID = Dictionary(
-            uniqueKeysWithValues: settings.categories.map { ($0.id, 0.0) }
-        )
-        var lastBankAutoDistributedBySubcategoryID: [UUID: Double] = [:]
-        let initialDistributionAmount = min(input.monthlyIncome, input.positiveCapital)
-        var bankBalance = max(0, input.positiveCapital - initialDistributionAmount)
+            InitialFormationMoneyRounder.roundState(&state)
+            let essentialsIncome = state.essentials.availableAmount
+            let wantsIncome = state.wants.availableAmount
+            if finalizesBudget {
+                state.finance.unallocatedAmount += max(0, input.positiveCapital - initialAmount)
+                try FinanceEngine().distributeRemainder(in: &state)
+                InitialFormationMoneyRounder.roundState(&state)
+            }
+            state.periodIncomeAmount = initialAmount
+            state.periodOpeningAmount = finalizesBudget ? max(0, input.positiveCapital - initialAmount) : 0
+            state.essentials.periodIncomeAmount = essentialsIncome
+            state.wants.periodIncomeAmount = wantsIncome
+            state.essentials.periodOpeningAmount = state.essentials.availableAmount - essentialsIncome
+            state.wants.periodOpeningAmount = state.wants.availableAmount - wantsIncome
 
-        if initialDistributionAmount > 0 {
-            allocationEngine.applyIncomeDelta(
-                initialDistributionAmount,
-                settings: settings,
-                categoryTargetBaselineByID: &categoryTargetBaselineByID,
-                categoryPoolAvailableByID: &categoryPoolAvailableByID,
-                categoryReserveAvailableByID: &categoryReserveAvailableByID,
-                allocatedBySubcategoryID: &allocatedBySubcategoryID,
-                bankBalance: &bankBalance,
-                lastIncomeToBankByCategoryID: &lastIncomeToBankByCategoryID,
-                lastBankAutoDistributedBySubcategoryID: &lastBankAutoDistributedBySubcategoryID
-            )
-        }
-        roundInitialFormationMoney(
-            settings: settings,
-            categoryPoolAvailableByID: &categoryPoolAvailableByID,
-            categoryReserveAvailableByID: &categoryReserveAvailableByID,
-            allocatedBySubcategoryID: &allocatedBySubcategoryID,
-            bankBalance: &bankBalance,
-            lastIncomeToBankByCategoryID: &lastIncomeToBankByCategoryID,
-            lastBankAutoDistributedBySubcategoryID: &lastBankAutoDistributedBySubcategoryID
-        )
-
-        let distributionBeforeCoverage = buildDistribution(
-            input: input,
-            settings: settings,
-            categoryPoolAvailableByID: categoryPoolAvailableByID,
-            categoryReserveAvailableByID: categoryReserveAvailableByID,
-            allocatedBySubcategoryID: allocatedBySubcategoryID,
-            lastIncomeToBankByCategoryID: lastIncomeToBankByCategoryID,
-            lastBankAutoDistributedBySubcategoryID: lastBankAutoDistributedBySubcategoryID,
-            bankBalance: bankBalance
-        )
-        let shouldApplyCoverage = capitalCoveragePolicy.isEnabled
-            && bankBalance > 0.0001
-        let freeCapitalBeforeCoverage = bankBalance
-
-        if shouldApplyCoverage {
-            allocationEngine.applyOnboardingCapital(
-                settings: settings,
-                policy: capitalCoveragePolicy,
-                allocatedBySubcategoryID: &allocatedBySubcategoryID,
-                bankBalance: &bankBalance,
-                lastBankAutoDistributedBySubcategoryID: &lastBankAutoDistributedBySubcategoryID
-            )
-            roundInitialFormationMoney(
-                settings: settings,
-                categoryPoolAvailableByID: &categoryPoolAvailableByID,
-                categoryReserveAvailableByID: &categoryReserveAvailableByID,
-                allocatedBySubcategoryID: &allocatedBySubcategoryID,
-                bankBalance: &bankBalance,
-                lastIncomeToBankByCategoryID: &lastIncomeToBankByCategoryID,
-                lastBankAutoDistributedBySubcategoryID: &lastBankAutoDistributedBySubcategoryID
-            )
-        }
-
-        let distribution = shouldApplyCoverage
-            ? buildDistribution(
+            let configuration = StartOnboardingConfiguration(
                 input: input,
                 settings: settings,
-                categoryPoolAvailableByID: categoryPoolAvailableByID,
-                categoryReserveAvailableByID: categoryReserveAvailableByID,
-                allocatedBySubcategoryID: allocatedBySubcategoryID,
-                lastIncomeToBankByCategoryID: lastIncomeToBankByCategoryID,
-                lastBankAutoDistributedBySubcategoryID: lastBankAutoDistributedBySubcategoryID,
-                bankBalance: bankBalance
+                categoryBudgets: categoryBudgets,
+                emergencyTarget: emergencyFundTarget(for: input)
             )
-            : distributionBeforeCoverage
-
-        // Цель Подушки сохраняет прежнюю оценку расходов семьи, но эта оценка
-        // больше не превращается в минимумы обычных карточек общего бюджета.
-        let configuredEmergencyTarget = settings.categories.flatMap(\.subcategories)
-            .first(where: { $0.systemKey == .emergencyFund })?.minLimit ?? 0
-        let emergencyTarget = roundToWholeHryvnia(configuredEmergencyTarget)
-        let remainingFreeCapital = roundToWholeHryvnia(max(0, bankBalance))
-        let capitalAppliedToEmergencyFund = roundToWholeHryvnia(
-            max(0, freeCapitalBeforeCoverage - bankBalance)
-        )
-        let appliedCoveragePolicy = capitalAppliedToEmergencyFund > 0.01
-            ? capitalCoveragePolicy
-            : .none
-        let configuration = StartOnboardingConfiguration(
-            input: input,
-            settings: settings,
-            categoryBudgets: categoryBudgets,
-            capitalCoveragePolicy: appliedCoveragePolicy,
-            emergencyTarget: emergencyTarget,
-            capitalAppliedToEmergencyFund: capitalAppliedToEmergencyFund,
-            remainingFreeCapital: remainingFreeCapital
-        )
-
-        return StartOnboardingPreview(
-            configuration: configuration,
-            distribution: distribution
-        )
+            // Скрытые рекомендации остаются в каталоге состояния, но в preview
+            // нужны только карточки, выбранные в настройках онбординга.
+            let selectedIDs = Set(settings.categories.flatMap(\.subcategories).map(\.id))
+            state.wants.cards.removeAll { !selectedIDs.contains($0.id) }
+            let distribution = AppBudgetPresentationAdapter.distribution(
+                from: state,
+                financeCategoryID: settings.categories.first { $0.type == .savings }?.id
+            )
+            return StartOnboardingPreview(configuration: configuration, distribution: distribution, isFinalized: finalizesBudget)
+        } catch {
+            return failedPreview(input: input, message: "Не удалось рассчитать бюджет. Проверьте введённые суммы.")
+        }
     }
 
     func onboardingCardDescriptors(for input: StartOnboardingInput) -> [StartSystemCardDescriptor] {
         makeOnboardingCardDescriptors(for: input)
+    }
+
+    private func failedPreview(input: StartOnboardingInput, message: String) -> StartOnboardingPreview {
+        StartOnboardingPreview(
+            configuration: StartOnboardingConfiguration(input: input, settings: BudgetSettings(), categoryBudgets: [], emergencyTarget: 0),
+            distribution: BudgetDistribution(income: 0, categoryAllocations: []),
+            isFinalized: false,
+            validationMessage: message
+        )
     }
 
     private func buildCategoryBudgets(for input: StartOnboardingInput) -> [StartCategoryBudget] {
@@ -198,9 +126,7 @@ struct StartOnboardingBuilder {
                 type: categoryType,
                 percentage: input.strategy.categoryPercentages[categoryType, default: 0],
                 budgetBehavior: categoryType.budgetBehavior,
-                reserve: categoryType == .essentials
-                    ? CategoryBudgetReserve(systemKey: .housing, targetAmount: input.housingCost)
-                    : nil,
+                housingPlannedAmount: categoryType == .essentials ? input.housingCost : 0,
                 subcategories: activeDescriptorsByCategory[categoryType, default: []].map(subcategory(from:))
             )
         }
@@ -237,7 +163,7 @@ struct StartOnboardingBuilder {
 
         return BudgetSettings(
             categories: categories,
-            currencyCode: "UAH",
+            currencyCode: input.baseCurrency.rawValue,
             recommendationTemplates: recommendationTemplates
         )
     }
@@ -251,7 +177,6 @@ struct StartOnboardingBuilder {
             hasCar: input.hasCar
         )
 
-        let hasDebt = input.capital < 0
         let housingMin = roundToWholeHryvnia(input.housingCost)
         let emergencyTarget = emergencyFundTarget(for: input)
 
@@ -285,7 +210,7 @@ struct StartOnboardingBuilder {
                 systemKey: .emergencyFund,
                 minLimit: emergencyTarget,
                 maxLimit: emergencyTarget,
-                priority: hasDebt ? .medium : .high,
+                priority: .high,
                 context: presentationContext
             )
         ]
@@ -295,16 +220,36 @@ struct StartOnboardingBuilder {
             context: presentationContext
         ))
 
+        cards.append(activeDescriptor(
+            systemKey: .currency,
+            balanceCurrencyCode: input.foreignCurrency.rawValue,
+            context: presentationContext
+        ))
+
+        cards.append(activeDescriptor(
+            systemKey: .savings,
+            context: presentationContext
+        ))
+
         cards += cardCatalog.recommendedDefinitions.map { definition in
             recommendationDescriptor(
                 definition: definition,
-                maxLimit: definition.systemKey == .goal && input.goalTargetAmount > 0
-                    ? input.goalTargetAmount
-                    : nil,
                 balanceCurrencyCode: definition.systemKey == .currency
                     ? input.foreignCurrency.rawValue
                     : nil,
-                selectedRecommendations: selectedRecommendations
+                selectedRecommendations: definition.systemKey == .goal
+                    ? selectedRecommendations.subtracting([.goal])
+                    : selectedRecommendations
+            )
+        }
+
+        cards += input.goals.map { goal in
+            activeDescriptor(
+                systemKey: .goal,
+                name: goal.name,
+                maxLimit: goal.targetAmount,
+                accountID: goal.id,
+                context: presentationContext
             )
         }
 
@@ -349,29 +294,6 @@ struct StartOnboardingBuilder {
             )
         )
 
-        if hasDebt {
-            let debtAmount = roundToWholeHryvnia(abs(min(0, input.capital)))
-            cards.append(
-                activeDescriptor(
-                    systemKey: .debt,
-                    percentage: 100,
-                    minLimit: debtAmount,
-                    maxLimit: debtAmount,
-                    priority: .high,
-                    context: presentationContext
-                )
-            )
-        }
-
-        if input.hasCredit {
-            cards.append(
-                activeDescriptor(
-                    systemKey: .credit,
-                    context: presentationContext
-                )
-            )
-        }
-
         return ExpenseCategoryType.allCases.flatMap { categoryType in
             cards.filter { $0.categoryType == categoryType }
         }
@@ -399,7 +321,6 @@ struct StartOnboardingBuilder {
             : 0
         let petsPercentage = input.petsCount > 0 ? EmergencyFundFormula.pets : 0
         let monthlyNeeds = input.housingCost
-            + input.creditMonthlyPayment
             + input.monthlyIncome * (
                 userPercentage
                     + partnerPercentage
@@ -413,6 +334,7 @@ struct StartOnboardingBuilder {
     }
 
     private func systemSubcategory(
+        id: UUID = UUID(),
         systemKey: SystemSubcategoryKey,
         name: String? = nil,
         percentage: Double,
@@ -427,6 +349,7 @@ struct StartOnboardingBuilder {
         isVisible: Bool = true
     ) -> Subcategory {
         Subcategory(
+            id: id,
             name: name ?? (systemKey == .housing ? "Проживание" : systemKey.defaultName),
             isSystem: true,
             isRequired: isRequired,
@@ -447,6 +370,7 @@ struct StartOnboardingBuilder {
 
     private func subcategory(from descriptor: StartSystemCardDescriptor) -> Subcategory {
         systemSubcategory(
+            id: descriptor.accountID ?? UUID(),
             systemKey: descriptor.systemKey,
             name: descriptor.name,
             percentage: descriptor.basePercentage,
@@ -474,12 +398,15 @@ struct StartOnboardingBuilder {
         priority: SubcategoryPriorityLevel? = nil,
         iconName: String? = nil,
         isVisible: Bool = true,
+        balanceCurrencyCode: String? = nil,
+        accountID: UUID? = nil,
         context: SystemCardPresentationContext
     ) -> StartSystemCardDescriptor {
         let definition = cardCatalog.definition(for: systemKey)
         let behavior = definition.categoryType.defaultCardMoneyBehavior(systemKey: systemKey)
 
         return StartSystemCardDescriptor(
+            accountID: accountID,
             categoryType: definition.categoryType,
             systemKey: systemKey,
             name: name ?? (systemKey == .housing ? "Проживание" : definition.name),
@@ -493,7 +420,7 @@ struct StartOnboardingBuilder {
             moneyBehavior: definition.categoryType.defaultCardMoneyBehavior(
                 systemKey: systemKey
             ),
-            balanceCurrencyCode: nil,
+            balanceCurrencyCode: balanceCurrencyCode,
             isRecommended: false,
             isActive: true,
             isVisible: isVisible
@@ -508,6 +435,7 @@ struct StartOnboardingBuilder {
     ) -> StartSystemCardDescriptor {
         let behavior = definition.categoryType.defaultCardMoneyBehavior(systemKey: definition.systemKey)
         return StartSystemCardDescriptor(
+            accountID: nil,
             categoryType: definition.categoryType,
             systemKey: definition.systemKey,
             name: definition.name,
@@ -528,169 +456,7 @@ struct StartOnboardingBuilder {
         )
     }
 
-    private func buildDistribution(
-        input: StartOnboardingInput,
-        settings: BudgetSettings,
-        categoryPoolAvailableByID: [UUID: Double],
-        categoryReserveAvailableByID: [UUID: Double],
-        allocatedBySubcategoryID: [UUID: Double],
-        lastIncomeToBankByCategoryID: [UUID: Double],
-        lastBankAutoDistributedBySubcategoryID: [UUID: Double],
-        bankBalance: Double
-    ) -> BudgetDistribution {
-        let categoryAllocations: [CategoryAllocation] = settings.categories.map { category in
-            let cardAllocatedAmount = category.subcategories
-                .filter(\.participatesInAutomaticAllocation)
-                .reduce(0.0) { partialResult, subcategory in
-                partialResult + allocatedBySubcategoryID[subcategory.id, default: 0]
-            }
-            let poolAvailableAmount = category.budgetBehavior == .sharedPool
-                ? categoryPoolAvailableByID[category.id, default: 0]
-                : 0
-            let reserveAvailableAmount = categoryReserveAvailableByID[category.id, default: 0]
-            let categoryAllocatedAmount = cardAllocatedAmount + poolAvailableAmount + reserveAvailableAmount
-
-            let subcategoryAllocations: [SubcategoryAllocation] = category.subcategories.map { subcategory in
-                let allocated = allocatedBySubcategoryID[subcategory.id, default: 0]
-                let remaining = max(0, allocated - subcategory.spentAmount)
-                let minimumTarget = allocationEngine.minimumFloorForRebalance(for: subcategory)
-                let deficit = max(0, minimumTarget - remaining)
-
-                return SubcategoryAllocation(
-                    id: subcategory.id,
-                    name: subcategory.name,
-                    isSystem: subcategory.isSystem,
-                    isRequired: subcategory.isRequired,
-                    isVisible: subcategory.isVisible,
-                    systemKey: subcategory.systemKey,
-                    iconName: subcategory.iconName,
-                    basePercentage: subcategory.percentage,
-                    fixedMinimumPercentage: subcategory.fixedMinimumPercentage,
-                    minLimit: subcategory.minLimit,
-                    requiresMinimumAmount: subcategory.requiresMinimumAmount,
-                    maxLimit: subcategory.maxLimit,
-                    priority: subcategory.priority,
-                    fundingMode: subcategory.fundingMode,
-                    moneyBehavior: subcategory.moneyBehavior,
-                    balanceCurrencyCode: subcategory.balanceCurrencyCode,
-                    percentage: subcategory.participatesInAutomaticAllocation && categoryAllocatedAmount > 0
-                        ? (allocated / categoryAllocatedAmount) * 100.0
-                        : 0,
-                    allocatedAmount: roundToWholeHryvnia(allocated),
-                    spentAmount: roundToWholeHryvnia(subcategory.spentAmount),
-                    remainingAmount: roundToWholeHryvnia(remaining),
-                    deficitAmount: roundToWholeHryvnia(deficit),
-                    monthlyIncomeAmount: subcategory.participatesInAutomaticAllocation ? roundToWholeHryvnia(allocated) : 0,
-                    monthlyIncomeDistributionAmount: subcategory.participatesInAutomaticAllocation ? roundToWholeHryvnia(allocated) : 0,
-                    monthlyOtherIncomingAmount: 0,
-                    monthlyExpenseAmount: roundToWholeHryvnia(subcategory.spentAmount),
-                    monthlyOtherOutgoingAmount: 0
-                )
-            }
-
-            let cardRemainingAmount = subcategoryAllocations
-                .filter(\.participatesInAutomaticAllocation)
-                .reduce(0) { $0 + $1.remainingAmount }
-            let reservedAmount = reserveAvailableAmount
-            let spentAmount = subcategoryAllocations
-                .filter(\.participatesInAutomaticAllocation)
-                .reduce(0) { $0 + $1.spentAmount }
-            let remainingAmount = poolAvailableAmount + reserveAvailableAmount + cardRemainingAmount
-
-            return CategoryAllocation(
-                id: category.id,
-                type: category.type,
-                percentage: category.percentage,
-                budgetBehavior: category.budgetBehavior,
-                reserveSystemKey: category.reserve?.systemKey,
-                allocatedAmount: roundToWholeHryvnia(categoryAllocatedAmount),
-                availableAmount: roundToWholeHryvnia(
-                    category.budgetBehavior == .sharedPool
-                        ? poolAvailableAmount
-                        : cardRemainingAmount
-                ),
-                reservedAmount: roundToWholeHryvnia(reservedAmount),
-                spentAmount: roundToWholeHryvnia(spentAmount),
-                remainingAmount: roundToWholeHryvnia(remainingAmount),
-                monthlyIncomeAmount: roundToWholeHryvnia(categoryAllocatedAmount),
-                monthlyExpenseAmount: roundToWholeHryvnia(spentAmount),
-                monthlyOtherOutgoingAmount: 0,
-                lastIncomeToBankAmount: roundToWholeHryvnia(lastIncomeToBankByCategoryID[category.id, default: 0]),
-                subcategoryAllocations: subcategoryAllocations,
-                deficitAmount: roundToWholeHryvnia(subcategoryAllocations.reduce(0) { $0 + $1.deficitAmount })
-            )
-        }
-
-        let subcategoryNameByID: [UUID: String] = settings.categories
-            .flatMap(\.subcategories)
-            .reduce(into: [:]) { partialResult, subcategory in
-                partialResult[subcategory.id] = subcategory.name
-            }
-
-        let bankAutoLines = lastBankAutoDistributedBySubcategoryID
-            .compactMap { (subcategoryID, amount) -> BankAutoDistributionLine? in
-                guard amount > 0.0001, let name = subcategoryNameByID[subcategoryID] else { return nil }
-                return BankAutoDistributionLine(
-                    id: subcategoryID,
-                    name: name,
-                    amount: roundToWholeHryvnia(amount)
-                )
-            }
-            .sorted { $0.amount > $1.amount }
-
-        return BudgetDistribution(
-            income: roundToWholeHryvnia(input.monthlyIncome),
-            categoryAllocations: categoryAllocations,
-            bankAmount: roundToWholeHryvnia(max(0, bankBalance)),
-            lastBankAutoDistributions: bankAutoLines
-        )
-    }
-
     private func roundToWholeHryvnia(_ value: Double) -> Double {
         value.rounded()
     }
-
-    private func roundInitialFormationMoney(
-        settings: BudgetSettings,
-        categoryPoolAvailableByID: inout [UUID: Double],
-        categoryReserveAvailableByID: inout [UUID: Double],
-        allocatedBySubcategoryID: inout [UUID: Double],
-        bankBalance: inout Double,
-        lastIncomeToBankByCategoryID: inout [UUID: Double],
-        lastBankAutoDistributedBySubcategoryID: inout [UUID: Double]
-    ) {
-        let allocationTotalBefore = allocatedBySubcategoryID.values.reduce(0, +)
-            + categoryPoolAvailableByID.values.reduce(0, +)
-            + categoryReserveAvailableByID.values.reduce(0, +)
-
-        InitialFormationMoneyRounder.roundAllocations(
-            settings: settings,
-            allocations: &allocatedBySubcategoryID
-        )
-        categoryPoolAvailableByID = categoryPoolAvailableByID.mapValues(roundToWholeHryvnia)
-        categoryReserveAvailableByID = categoryReserveAvailableByID.mapValues(roundToWholeHryvnia)
-
-        let allocationTotalAfter = allocatedBySubcategoryID.values.reduce(0, +)
-            + categoryPoolAvailableByID.values.reduce(0, +)
-            + categoryReserveAvailableByID.values.reduce(0, +)
-        bankBalance = roundToWholeHryvnia(max(0, bankBalance + allocationTotalBefore - allocationTotalAfter))
-        lastIncomeToBankByCategoryID = lastIncomeToBankByCategoryID.mapValues(roundToWholeHryvnia)
-        lastBankAutoDistributedBySubcategoryID = lastBankAutoDistributedBySubcategoryID.mapValues(roundToWholeHryvnia)
-    }
-
-    private func seedManualBalances(
-        input: StartOnboardingInput,
-        settings: BudgetSettings,
-        allocatedBySubcategoryID: inout [UUID: Double]
-    ) {
-        guard input.foreignCurrencyAmount > 0 else { return }
-        guard let currencyCard = settings.categories
-            .flatMap(\.subcategories)
-            .first(where: { $0.systemKey == .currency && $0.fundingMode == .manualOnly }) else {
-            return
-        }
-
-        allocatedBySubcategoryID[currencyCard.id] = roundToWholeHryvnia(input.foreignCurrencyAmount)
-    }
-
 }

@@ -1,4 +1,5 @@
 import XCTest
+@testable import Smart_money
 
 final class BudgetStatisticsServiceTests: XCTestCase {
     private var calendar: Calendar!
@@ -33,7 +34,7 @@ final class BudgetStatisticsServiceTests: XCTestCase {
             ),
             BudgetHistoryEvent(
                 createdAt: makeDate(year: 2026, month: 3, day: 6, hour: 14),
-                type: .transferFromFreeCapital,
+                type: .categoryReallocation,
                 amount: 50,
                 currencyCode: "UAH",
                 categoryType: .essentials,
@@ -71,11 +72,8 @@ final class BudgetStatisticsServiceTests: XCTestCase {
         XCTAssertEqual(summary.netResult, 800, accuracy: 0.0001)
         XCTAssertEqual(summary.transferOperationsCount, 2)
         XCTAssertEqual(summary.operationCount, 4)
-        XCTAssertEqual(summary.expenseByCategory.first?.title, "Основные")
-        XCTAssertEqual(summary.expenseSubcategoriesByCategory.first?.title, "Основные")
-        XCTAssertEqual(summary.expenseSubcategoriesByCategory.first?.subcategories.first?.title, "Питание")
-        let foodAmount = summary.expenseSubcategoriesByCategory.first?.subcategories.first?.amount
-        XCTAssertEqual(foodAmount ?? 0, 200, accuracy: 0.0001)
+        XCTAssertEqual(summary.incomeOperationsCount, 1)
+        XCTAssertEqual(summary.expenseOperationsCount, 1)
     }
 
     func testYearSummaryAggregatesAcrossSelectedCalendarYear() {
@@ -130,11 +128,13 @@ final class BudgetStatisticsServiceTests: XCTestCase {
         XCTAssertEqual(periodEvents.count, 3)
         XCTAssertEqual(summary.totalIncome, 2000, accuracy: 0.0001)
         XCTAssertEqual(summary.totalExpense, 800, accuracy: 0.0001)
-        XCTAssertEqual(summary.largestExpense, 500, accuracy: 0.0001)
-        XCTAssertEqual(summary.expenseSubcategoriesByCategory.map(\.title), ["Накопления", "Основные"])
+        XCTAssertEqual(summary.netResult, 1200)
+        XCTAssertEqual(summary.operationCount, 3)
+        XCTAssertEqual(summary.incomeOperationsCount, 1)
+        XCTAssertEqual(summary.expenseOperationsCount, 2)
     }
 
-    func testSubcategoryStatisticsIncludeAllExpenseCardsGroupedByCategory() {
+    func testMonthTotalsIncludeExpensesFromAllCards() {
         let events = (1...6).map { index in
             BudgetHistoryEvent(
                 createdAt: makeDate(year: 2026, month: 3, day: index),
@@ -158,9 +158,33 @@ final class BudgetStatisticsServiceTests: XCTestCase {
         )
         let summary = service.buildSummary(from: periodEvents)
 
-        XCTAssertEqual(summary.expenseSubcategoriesByCategory.count, 1)
-        XCTAssertEqual(summary.expenseSubcategoriesByCategory.first?.subcategories.count, 6)
-        XCTAssertEqual(summary.expenseSubcategoriesByCategory.first?.subcategories.first?.title, "Карточка 6")
+        XCTAssertEqual(summary.totalExpense, 210)
+        XCTAssertEqual(summary.totalIncome, 0)
+        XCTAssertEqual(summary.netResult, -210)
+        XCTAssertEqual(summary.expenseOperationsCount, 6)
+        XCTAssertEqual(summary.operationCount, 6)
+        XCTAssertEqual(summary.transferOperationsCount, 0)
+    }
+
+    func testEmptyPeriodHasZeroResultsAndCounts() {
+        XCTAssertEqual(service.buildSummary(from: []), .empty)
+    }
+
+    func testResultsRetainCentPrecisionAndExcludeInformationalAmounts() {
+        let events = [
+            BudgetHistoryEvent(type: .income, amount: 0.1, currencyCode: "UAH"),
+            BudgetHistoryEvent(type: .income, amount: 0.2, currencyCode: "UAH"),
+            BudgetHistoryEvent(type: .expense, amount: 0.55, currencyCode: "UAH"),
+            BudgetHistoryEvent(type: .manualCardDeposit, amount: 100, currencyCode: "USD", isInformational: true)
+        ]
+        let summary = service.buildSummary(from: events)
+        XCTAssertEqual(summary.totalIncome, 0.3)
+        XCTAssertEqual(summary.totalExpense, 0.55)
+        XCTAssertEqual(summary.netResult, -0.25)
+        XCTAssertEqual(summary.operationCount, 3)
+        XCTAssertEqual(summary.incomeOperationsCount, 2)
+        XCTAssertEqual(summary.expenseOperationsCount, 1)
+        XCTAssertEqual(summary.transferOperationsCount, 0)
     }
 
     func testAvailableMonthsAndYearsBuildContinuousSelections() {
@@ -195,105 +219,6 @@ final class BudgetStatisticsServiceTests: XCTestCase {
         XCTAssertEqual(months.first, HistoryMonthOption(year: 2026, month: 3))
         XCTAssertEqual(months.last, HistoryMonthOption(year: 2025, month: 11))
         XCTAssertEqual(years, [2026, 2025])
-    }
-
-    func testDashboardStatisticsUseCurrentPeriodAndKeepCurrencySeparate() throws {
-        let now = makeDate(year: 2026, month: 3, day: 10)
-        let events = [
-            BudgetHistoryEvent(
-                createdAt: makeDate(year: 2026, month: 1, day: 5),
-                type: .income,
-                amount: 500,
-                currencyCode: "UAH"
-            ),
-            BudgetHistoryEvent(
-                createdAt: makeDate(year: 2026, month: 3, day: 2),
-                type: .income,
-                amount: 1_000,
-                currencyCode: "UAH"
-            ),
-            BudgetHistoryEvent(
-                createdAt: makeDate(year: 2026, month: 3, day: 3),
-                type: .expense,
-                amount: 200,
-                currencyCode: "UAH"
-            ),
-            BudgetHistoryEvent(
-                createdAt: makeDate(year: 2026, month: 3, day: 4),
-                type: .categoryReallocation,
-                amount: 400,
-                currencyCode: "UAH"
-            ),
-            BudgetHistoryEvent(
-                createdAt: makeDate(year: 2026, month: 3, day: 5),
-                type: .expense,
-                amount: 10,
-                currencyCode: "USD"
-            )
-        ]
-        let regularCard = makeCardBalance(
-            systemKey: .emergencyFund,
-            remainingAmount: 2_500
-        )
-        let debtCard = makeCardBalance(
-            systemKey: .debt,
-            maxLimit: 1_000,
-            spentAmount: 200,
-            remainingAmount: 400
-        )
-        let currencyCard = makeCardBalance(
-            systemKey: .currency,
-            currencyCode: "USD",
-            remainingAmount: 25
-        )
-        let balanceState = DashboardBalanceState(
-            bankAmount: 100,
-            cards: [regularCard, debtCard, currencyCard]
-        )
-
-        let month = service.buildDashboardStatistics(
-            from: events,
-            balanceState: balanceState,
-            currencyCode: "UAH",
-            period: .month,
-            now: now
-        )
-        let year = service.buildDashboardStatistics(
-            from: events,
-            balanceState: balanceState,
-            currencyCode: "UAH",
-            period: .year,
-            now: now
-        )
-
-        XCTAssertEqual(month.totalIncome, 1_000, accuracy: 0.0001)
-        XCTAssertEqual(month.totalExpense, 200, accuracy: 0.0001)
-        XCTAssertEqual(month.closingBalance, 3_000, accuracy: 0.0001)
-        XCTAssertEqual(month.openingBalance, 2_200, accuracy: 0.0001)
-        XCTAssertEqual(month.outstandingDebt, 800, accuracy: 0.0001)
-        XCTAssertEqual(try XCTUnwrap(month.currencyBalances.first).currencyCode, "USD")
-        XCTAssertEqual(try XCTUnwrap(month.currencyBalances.first).amount, 25, accuracy: 0.0001)
-
-        XCTAssertEqual(year.totalIncome, 1_500, accuracy: 0.0001)
-        XCTAssertEqual(year.totalExpense, 200, accuracy: 0.0001)
-        XCTAssertEqual(year.openingBalance, 1_700, accuracy: 0.0001)
-    }
-
-    private func makeCardBalance(
-        systemKey: SystemSubcategoryKey,
-        maxLimit: Double? = nil,
-        spentAmount: Double = 0,
-        currencyCode: String = "UAH",
-        remainingAmount: Double
-    ) -> DashboardCardBalance {
-        DashboardCardBalance(
-            systemKey: systemKey,
-            currencyCode: currencyCode,
-            remainingAmount: remainingAmount,
-            maxLimit: maxLimit,
-            minLimit: nil,
-            spentAmount: spentAmount,
-        )
     }
 
     private func makeDate(year: Int, month: Int, day: Int, hour: Int = 0) -> Date {

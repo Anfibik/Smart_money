@@ -9,9 +9,6 @@ enum CategoryBudgetBehavior: String, Codable, Hashable {
 }
 
 enum CardMoneyBehavior: String, Codable, Hashable {
-    /// Расходная карточка с заранее выделенным балансом классического режима.
-    case allocatedExpense
-
     /// Карточка фиксирует траты из общего бюджета категории.
     case expenseTracker
 
@@ -46,7 +43,7 @@ enum ExpenseCategoryType: String, Codable, CaseIterable, Hashable {
     }
 
     var allowsUserCreatedCards: Bool {
-        self != .essentials
+        self == .wants
     }
 
     func defaultCardMoneyBehavior(
@@ -54,16 +51,6 @@ enum ExpenseCategoryType: String, Codable, CaseIterable, Hashable {
     ) -> CardMoneyBehavior {
         if self == .savings { return .financeAccount }
         return .expenseTracker
-    }
-}
-
-struct CategoryBudgetReserve: Codable, Hashable {
-    let systemKey: SystemSubcategoryKey
-    var targetAmount: Double
-
-    init(systemKey: SystemSubcategoryKey, targetAmount: Double) {
-        self.systemKey = systemKey
-        self.targetAmount = max(0, targetAmount)
     }
 }
 
@@ -76,8 +63,8 @@ struct ExpenseCategory: Identifiable, Codable, Hashable {
 
     let budgetBehavior: CategoryBudgetBehavior
 
-    /// Деньги категории, доступные только указанной системной карточке.
-    var reserve: CategoryBudgetReserve?
+    /// Визуальный ориентир расходов на жильё. Не является резервом денег.
+    var housingPlannedAmount: Double
 
     var subcategories: [Subcategory]
 
@@ -86,50 +73,15 @@ struct ExpenseCategory: Identifiable, Codable, Hashable {
         type: ExpenseCategoryType,
         percentage: Double,
         budgetBehavior: CategoryBudgetBehavior = .allocatedToCards,
-        reserve: CategoryBudgetReserve? = nil,
+        housingPlannedAmount: Double = 0,
         subcategories: [Subcategory]
     ) {
         self.id = id
         self.type = type
         self.percentage = percentage
         self.budgetBehavior = budgetBehavior
-        self.reserve = reserve
+        self.housingPlannedAmount = max(0, housingPlannedAmount)
         self.subcategories = subcategories
-    }
-
-    private enum CodingKeys: String, CodingKey {
-        case id
-        case type
-        case percentage
-        case budgetBehavior
-        case reserve
-        case subcategories
-    }
-
-    init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        id = try container.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
-        type = try container.decode(ExpenseCategoryType.self, forKey: .type)
-        percentage = try container.decodeIfPresent(Double.self, forKey: .percentage) ?? 0
-        budgetBehavior = try container.decodeIfPresent(
-            CategoryBudgetBehavior.self,
-            forKey: .budgetBehavior
-        ) ?? .allocatedToCards
-        reserve = try container.decodeIfPresent(CategoryBudgetReserve.self, forKey: .reserve)
-        subcategories = try container.decodeIfPresent(
-            [Subcategory].self,
-            forKey: .subcategories
-        ) ?? []
-    }
-
-    func encode(to encoder: Encoder) throws {
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(id, forKey: .id)
-        try container.encode(type, forKey: .type)
-        try container.encode(percentage, forKey: .percentage)
-        try container.encode(budgetBehavior, forKey: .budgetBehavior)
-        try container.encodeIfPresent(reserve, forKey: .reserve)
-        try container.encode(subcategories, forKey: .subcategories)
     }
 
     var subcategoriesTotalPercentage: Double {

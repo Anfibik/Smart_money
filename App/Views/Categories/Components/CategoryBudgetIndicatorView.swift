@@ -2,42 +2,66 @@ import SwiftUI
 
 struct CategoryBudgetIndicatorMetrics: Equatable {
     let availableAmount: Double
-    let reservedAmount: Double
+    let housingHintAmount: Double
     let spentAmount: Double
     let totalAmount: Double
 
-    init(availableAmount: Double, reservedAmount: Double, spentAmount: Double) {
-        self.availableAmount = max(0, availableAmount)
-        self.reservedAmount = max(0, reservedAmount)
-        self.spentAmount = max(0, spentAmount)
-        totalAmount = self.availableAmount + self.reservedAmount + self.spentAmount
+    init(
+        availableAmount: Double,
+        housingPlannedAmount: Double,
+        spentAmount: Double,
+        housingSpentAmount: Double = 0
+    ) {
+        let available = max(0, availableAmount)
+        let spent = max(0, spentAmount)
+        let housingSpent = min(spent, max(0, housingSpentAmount))
+        let otherSpent = max(0, spent - housingSpent)
+        let initialTotal = available + spent
+        let initialHousingHint = min(max(0, housingPlannedAmount), initialTotal)
+        let initialOrdinaryAmount = max(0, initialTotal - initialHousingHint)
+
+        // Проживание визуально расходует жёлтую часть первым.
+        let housingFromHint = min(initialHousingHint, housingSpent)
+        let housingFromOrdinary = max(0, housingSpent - housingFromHint)
+        let ordinaryAfterHousing = max(0, initialOrdinaryAmount - housingFromOrdinary)
+
+        // Любая другая карточка расходует жёлтую часть последней.
+        let otherFromOrdinary = min(ordinaryAfterHousing, otherSpent)
+        let otherFromHint = max(0, otherSpent - otherFromOrdinary)
+
+        self.availableAmount = available
+        self.housingHintAmount = max(
+            0,
+            initialHousingHint - housingFromHint - otherFromHint
+        )
+        self.spentAmount = spent
+        totalAmount = self.availableAmount + self.spentAmount
     }
 
     init(category: CategoryAllocation) {
-        let normalizedReserved = min(
-            max(0, category.reservedAmount),
-            max(0, category.remainingAmount)
-        )
         self.init(
-            availableAmount: max(0, category.remainingAmount - normalizedReserved),
-            reservedAmount: normalizedReserved,
-            spentAmount: category.monthlyExpenseAmount
+            availableAmount: category.remainingAmount,
+            housingPlannedAmount: category.housingPlannedAmount,
+            spentAmount: category.monthlyExpenseAmount,
+            housingSpentAmount: category.subcategoryAllocations
+                .first(where: { $0.systemKey == .housing })?
+                .monthlyExpenseAmount ?? 0
         )
     }
 
     var remainingFraction: Double {
         guard totalAmount > 0 else { return 0 }
-        return min(1, (availableAmount + reservedAmount) / totalAmount)
+        return min(1, availableAmount / totalAmount)
     }
 
     var availableFraction: Double {
         guard totalAmount > 0 else { return 0 }
-        return min(1, availableAmount / totalAmount)
+        return min(1, max(0, availableAmount - housingHintAmount) / totalAmount)
     }
 
-    var reservedFraction: Double {
+    var housingHintFraction: Double {
         guard totalAmount > 0 else { return 0 }
-        return min(1, reservedAmount / totalAmount)
+        return min(1, housingHintAmount / totalAmount)
     }
 }
 
@@ -46,7 +70,7 @@ struct CategoryBudgetIndicatorView: View {
     let currencyCode: String
     var showsSpentAmount: Bool = true
     var showsLegend: Bool = true
-    var reserveLabel: String? = nil
+    var barHeight: CGFloat = 18
 
     private var metrics: CategoryBudgetIndicatorMetrics {
         CategoryBudgetIndicatorMetrics(category: category)
@@ -57,24 +81,8 @@ struct CategoryBudgetIndicatorView: View {
             budgetBar
 
             if showsLegend {
-              ViewThatFits(in: .horizontal) {
-                HStack(spacing: 10) {
-                    legendItem(
-                        title: "Доступно",
-                        amount: metrics.availableAmount,
-                        color: AppTheme.accent
-                    )
-
-                    if metrics.reservedAmount > 0.005 {
-                        legendItem(
-                            title: "Резерв",
-                            amount: metrics.reservedAmount,
-                            color: AppTheme.warning
-                        )
-                    }
-
+                HStack {
                     Spacer(minLength: 0)
-
                     if showsSpentAmount {
                         legendItem(
                             title: "Потрачено",
@@ -83,37 +91,6 @@ struct CategoryBudgetIndicatorView: View {
                         )
                     }
                 }
-
-                VStack(spacing: 4) {
-                    HStack(spacing: 10) {
-                        legendItem(
-                            title: "Доступно",
-                            amount: metrics.availableAmount,
-                            color: AppTheme.accent
-                        )
-
-                        if metrics.reservedAmount > 0.005 {
-                            Spacer(minLength: 0)
-                            legendItem(
-                                title: "Резерв",
-                                amount: metrics.reservedAmount,
-                                color: AppTheme.warning
-                            )
-                        }
-                    }
-
-                    if showsSpentAmount {
-                        HStack {
-                            legendItem(
-                                title: "Потрачено",
-                                amount: metrics.spentAmount,
-                                color: metrics.spentAmount > 0.005 ? AppTheme.negative : AppTheme.secondaryText
-                            )
-                            Spacer(minLength: 0)
-                        }
-                    }
-                }
-              }
             }
         }
         .accessibilityElement(children: .ignore)
@@ -129,36 +106,17 @@ struct CategoryBudgetIndicatorView: View {
                 Capsule()
                     .fill(AppTheme.mutedIcon.opacity(0.28))
 
-                HStack(spacing: 0) {
-                    Rectangle()
-                        .fill(AppTheme.accent)
-                        .frame(width: width * metrics.availableFraction)
-
-                    Rectangle()
-                        .fill(AppTheme.warning)
-                        .frame(width: width * metrics.reservedFraction)
-                        .overlay {
-                            if let reserveLabel, metrics.reservedFraction > 0 {
-                                Text(reserveLabel)
-                                    .font(.system(size: 9, weight: .semibold))
-                                    .foregroundStyle(.black)
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.5)
-                                    .padding(.horizontal, 2)
-                            }
-                        }
-                }
-                .frame(width: width * metrics.remainingFraction, alignment: .leading)
-                .clipShape(Capsule())
-                .animation(.easeInOut(duration: 0.3), value: metrics.remainingFraction)
-                .animation(.easeInOut(duration: 0.3), value: metrics.reservedFraction)
+                Capsule()
+                    .fill(AppTheme.accent)
+                    .frame(width: width * metrics.remainingFraction, alignment: .leading)
+                    .animation(.easeInOut(duration: 0.3), value: metrics.remainingFraction)
             }
             .overlay {
                 Capsule()
                     .stroke(AppTheme.mutedIcon.opacity(0.32), lineWidth: 1)
             }
         }
-        .frame(height: reserveLabel == nil ? 10 : 18)
+        .frame(height: barHeight)
     }
 
     private func legendItem(title: String, amount: Double, color: Color) -> some View {
@@ -177,10 +135,7 @@ struct CategoryBudgetIndicatorView: View {
     }
 
     private var accessibilitySummary: String {
-        var parts = ["доступно \(currency(metrics.availableAmount))"]
-        if metrics.reservedAmount > 0.005 {
-            parts.append("в резерве \(currency(metrics.reservedAmount))")
-        }
+        var parts = ["баланс \(currency(category.remainingAmount))"]
         if showsSpentAmount {
             parts.append("потрачено \(currency(metrics.spentAmount))")
         }

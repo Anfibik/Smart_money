@@ -17,7 +17,7 @@ final class ManualCurrencyTransferTests: XCTestCase {
         )
     }
 
-    func testManualCardCurrencyUpdatesWithoutChangingBalance() throws {
+    func testCoreCurrencyDepositPreservesCurrencyAndBalance() throws {
         let currencyCardID = UUID()
         let currencyCard = Smart_money.Subcategory(
             id: currencyCardID,
@@ -38,117 +38,31 @@ final class ManualCurrencyTransferTests: XCTestCase {
                 )
             ]
         )
-        viewModel.depositToManualCard(
-            categoryType: .savings,
-            subcategoryID: currencyCardID,
-            amount: 250
-        )
+        try viewModel.performFinanceOperation(.depositCurrency(accountID: currencyCardID, amount: 250), for: BudgetPeriod(date: Date()))
 
-        viewModel.updateManualCardCurrency(
-            categoryType: .savings,
-            subcategoryID: currencyCardID,
-            currency: .rub
-        )
 
         let allocation = try allocation(in: viewModel, subcategoryID: currencyCardID)
-        XCTAssertEqual(allocation.balanceCurrencyCode, "RUB")
+        XCTAssertEqual(allocation.balanceCurrencyCode, "USD")
         XCTAssertEqual(allocation.remainingAmount, 250, accuracy: 0.0001)
     }
 
-    func testDepositFromFreeCapitalUpdatesBothBalancesAndCanBeUndone() throws {
-        let currencyCardID = UUID()
-        let currencyCard = Smart_money.Subcategory(
-            id: currencyCardID,
-            name: "Валюта",
-            isSystem: true,
-            systemKey: .currency,
-            iconName: Smart_money.SystemSubcategoryKey.currency.defaultIconName,
-            percentage: 0,
-            priority: Smart_money.SubcategoryPriorityLevel.medium.rawValue,
-            fundingMode: .manualOnly,
-            balanceCurrencyCode: Smart_money.ForeignCurrencyType.usd.rawValue
-        )
-        let viewModel = makeViewModel(
-            income: 1_000,
-            categories: [
-                Smart_money.ExpenseCategory(
-                    type: .savings,
-                    percentage: 0,
-                    subcategories: [currencyCard]
-                )
-            ]
-        )
-
-        XCTAssertEqual(viewModel.bankAvailableAmount, 1_000, accuracy: 0.0001)
-
-        let succeeded = viewModel.depositToManualCardFromFreeCapital(
-            categoryType: .savings,
-            subcategoryID: currencyCardID,
-            foreignAmount: 10,
-            hryvniaAmount: 415,
-            exchangeRateToUAH: 41.5
-        )
-
-        XCTAssertTrue(succeeded)
-        XCTAssertEqual(viewModel.bankAvailableAmount, 585, accuracy: 0.0001)
-        XCTAssertEqual(
-            try allocation(in: viewModel, subcategoryID: currencyCardID).remainingAmount,
-            10,
-            accuracy: 0.0001
-        )
-
+    func testSaleDistributesProceedsAndUndoRestoresBothCurrencies() throws {
+        var state = makeTestBudgetState()
+        let currency = FinanceAccountState(kind: .currencySavings, name: "Валюта", iconName: "dollarsign",
+            balanceAmount: 100, currencyCode: "USD")
+        state.finance.accounts = [currency]
+        let viewModel = AppBudgetViewModel(store: BudgetTestStore(state: state))
+        try viewModel.performFinanceOperation(.sellCurrency(accountID: currency.id,
+            amount: 10, exchangeRate: 41.5), for: state.period)
+        XCTAssertEqual(viewModel.state?.finance.accounts[0].balanceAmount, 90)
+        XCTAssertEqual(viewModel.state?.domesticRemainingAmount ?? -1, 415, accuracy: 0.0001)
         let event = try XCTUnwrap(viewModel.historyEvents.first)
-        XCTAssertEqual(event.type, .transferFromFreeCapital)
-        XCTAssertEqual(event.amount, 415, accuracy: 0.0001)
-        XCTAssertEqual(event.currencyCode, "UAH")
-        XCTAssertTrue(event.counterpartyNameSnapshot?.contains("10,00 $") == true)
-        XCTAssertTrue(viewModel.revertHistoryEvent(id: event.id))
-        XCTAssertEqual(viewModel.bankAvailableAmount, 1_000, accuracy: 0.0001)
-        XCTAssertEqual(
-            try allocation(in: viewModel, subcategoryID: currencyCardID).remainingAmount,
-            0,
-            accuracy: 0.0001
-        )
-    }
-
-    func testDepositFromFreeCapitalRejectsInsufficientBalance() throws {
-        let currencyCardID = UUID()
-        let currencyCard = Smart_money.Subcategory(
-            id: currencyCardID,
-            name: "Валюта",
-            isSystem: true,
-            systemKey: .currency,
-            percentage: 0,
-            fundingMode: .manualOnly,
-            balanceCurrencyCode: Smart_money.ForeignCurrencyType.eur.rawValue
-        )
-        let viewModel = makeViewModel(
-            income: 100,
-            categories: [
-                Smart_money.ExpenseCategory(
-                    type: .savings,
-                    percentage: 0,
-                    subcategories: [currencyCard]
-                )
-            ]
-        )
-
-        XCTAssertFalse(
-            viewModel.depositToManualCardFromFreeCapital(
-                categoryType: .savings,
-                subcategoryID: currencyCardID,
-                foreignAmount: 10,
-                hryvniaAmount: 450,
-                exchangeRateToUAH: 45
-            )
-        )
-        XCTAssertEqual(viewModel.bankAvailableAmount, 100, accuracy: 0.0001)
-        XCTAssertEqual(
-            try allocation(in: viewModel, subcategoryID: currencyCardID).remainingAmount,
-            0,
-            accuracy: 0.0001
-        )
-        XCTAssertTrue(viewModel.historyEvents.isEmpty)
+        XCTAssertEqual(event.type, .currencyConversion)
+        XCTAssertEqual(event.amount, 10)
+        XCTAssertEqual(event.currencyCode, "USD")
+        XCTAssertTrue(event.counterpartyNameSnapshot?.contains("415") == true)
+        try viewModel.undoHistoryEntry(id: event.id)
+        XCTAssertEqual(viewModel.state, state)
     }
 
     func testManualCurrencyCardCannotFundAnotherCardExpense() throws {
@@ -181,27 +95,11 @@ final class ManualCurrencyTransferTests: XCTestCase {
                 )
             ]
         )
-        viewModel.depositToManualCard(
-            categoryType: .savings,
-            subcategoryID: currencyCardID,
-            amount: 100
-        )
+        try viewModel.performFinanceOperation(.depositCurrency(accountID: currencyCardID, amount: 100), for: BudgetPeriod(date: Date()))
         let historyCountBeforeExpense = viewModel.historyEvents.count
 
-        let preview = try XCTUnwrap(
-            viewModel.expenseFundingPreview(
-                categoryType: .savings,
-                subcategoryID: goalCardID,
-                amount: 50,
-                fundingStrategy: .categoryFirst
-            )
-        )
-
-        XCTAssertFalse(preview.canPay)
-        XCTAssertEqual(preview.uncoveredAmount, 50, accuracy: 0.0001)
-        XCTAssertFalse(
-            preview.immediateLines.contains(where: { $0.subcategoryID == currencyCardID })
-        )
+        XCTAssertNil(viewModel.expenseFundingPreview(categoryType: .savings,
+            subcategoryID: goalCardID, amount: 50))
 
         viewModel.addExpense(
             categoryType: .savings,
@@ -223,39 +121,91 @@ final class ManualCurrencyTransferTests: XCTestCase {
         )
     }
 
+    func testWithdrawalOnlyReducesCurrencyBalanceAndCanBeUndone() throws {
+        var state = makeTestBudgetState()
+        let account = FinanceAccountState(kind: .currencySavings, name: "Валюта", iconName: "dollarsign",
+            balanceAmount: 100, currencyCode: "USD")
+        state.finance.accounts = [account]
+        let vm = AppBudgetViewModel(store: BudgetTestStore(state: state))
+        try vm.performFinanceOperation(.withdrawCurrency(accountID: account.id, amount: 40), for: state.period)
+        XCTAssertEqual(vm.state?.finance.accounts.first?.balanceAmount, 60)
+        XCTAssertEqual(vm.state?.essentials, state.essentials)
+        XCTAssertEqual(vm.state?.wants, state.wants)
+        XCTAssertEqual(vm.state?.domesticRemainingAmount, state.domesticRemainingAmount)
+        XCTAssertEqual(vm.historyEvents.first?.type, .currencyWithdrawal)
+        XCTAssertFalse(try XCTUnwrap(vm.historyEvents.first).affectsStatistics)
+        XCTAssertEqual(vm.state?.periodSpentAmount, 0)
+        let rows = CardHistoryService().rows(from: vm.historyEntries, cardID: account.id)
+        XCTAssertEqual(rows.first?.amount, -40)
+        XCTAssertEqual(rows.first?.currencyCode, "USD")
+        XCTAssertEqual(rows.first?.title, "Извлечение")
+        try vm.undoHistoryEntry(id: XCTUnwrap(vm.historyEntries.first?.id))
+        XCTAssertEqual(vm.state, state)
+    }
+
+    func testCurrencyOverdraftAndInvalidAmountLeaveStateUnchanged() throws {
+        var state = makeTestBudgetState()
+        let account = FinanceAccountState(kind: .currencySavings, name: "Валюта", iconName: "dollarsign",
+            balanceAmount: 100, currencyCode: "USD")
+        state.finance.accounts = [account]
+        let vm = AppBudgetViewModel(store: BudgetTestStore(state: state))
+        for amount in [100.01, 0, -1, Double.nan, Double.infinity] {
+            XCTAssertThrowsError(try vm.performFinanceOperation(.withdrawCurrency(accountID: account.id, amount: amount), for: state.period))
+            XCTAssertEqual(vm.state, state)
+        }
+        try vm.performFinanceOperation(.withdrawCurrency(accountID: account.id, amount: 100), for: state.period)
+        XCTAssertEqual(vm.state?.finance.accounts.first?.balanceAmount, 0)
+    }
+
+    func testCurrencySelectionChangesOnlyLabelAtAnyBalance() throws {
+        var state = makeTestBudgetState()
+        let account = FinanceAccountState(kind: .currencySavings, name: "Валюта", iconName: "dollarsign",
+            balanceAmount: 100, currencyCode: "USD")
+        state.finance.accounts = [account]
+        let store = BudgetTestStore(state: state)
+        let vm = AppBudgetViewModel(store: store)
+        try vm.selectAccountCurrency(accountID: account.id, currency: .eur)
+        let updated = try XCTUnwrap(vm.state)
+        XCTAssertEqual(updated.finance.accounts.first?.currencyCode, "EUR")
+        XCTAssertEqual(updated.finance.accounts.first?.balanceAmount, 100)
+        XCTAssertEqual(updated.essentials, state.essentials)
+        XCTAssertEqual(updated.wants, state.wants)
+        XCTAssertEqual(updated.finance.unallocatedAmount, state.finance.unallocatedAmount)
+        XCTAssertEqual(updated.history, state.history)
+        XCTAssertEqual(AppBudgetViewModel(store: store).state, updated)
+
+        try vm.performFinanceOperation(.withdrawCurrency(accountID: account.id, amount: 40), for: state.period)
+        let rows = CardHistoryService().rows(from: vm.historyEntries, cardID: account.id)
+        XCTAssertEqual(rows.first?.currencyCode, "EUR")
+        try vm.selectAccountCurrency(accountID: account.id, currency: .gbp)
+        XCTAssertEqual(vm.state?.finance.accounts.first?.balanceAmount, 60)
+        try vm.undoHistoryEntry(id: XCTUnwrap(vm.historyEntries.first?.id))
+        XCTAssertEqual(vm.state?.finance.accounts.first?.currencyCode, "GBP")
+        XCTAssertEqual(vm.state?.finance.accounts.first?.balanceAmount, 100)
+        try vm.performFinanceOperation(.depositCurrency(accountID: account.id, amount: 50), for: state.period)
+        XCTAssertEqual(vm.state?.finance.accounts.first?.balanceAmount, 150)
+        XCTAssertEqual(vm.historyEntries.first?.operation.currencyCode, "GBP")
+    }
+
     private func makeViewModel(
         income: Double,
         categories: [Smart_money.ExpenseCategory]
-    ) -> Smart_money.BudgetViewModel {
-        let suiteName = "ManualCurrencyTransferTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
-        defaults.removePersistentDomain(forName: suiteName)
-
-        let persistenceService = Smart_money.PersistenceService(
-            defaults: defaults,
-            storageKey: "budget-state-\(UUID().uuidString)"
+    ) -> Smart_money.AppBudgetViewModel {
+        var state = try! OnboardingBudgetStateFactory().makeUnfundedState(
+            settings: BudgetSettings(categories: BudgetSettings.defaultCategories
+                .filter { $0.type != .savings }
+                .map { category in
+                    var updated = category
+                    updated.percentage = 0
+                    return updated
+                } + categories), for: BudgetPeriod(date: Date())
         )
-        let historyDirectory = FileManager.default.temporaryDirectory
-            .appendingPathComponent(suiteName, isDirectory: true)
-        let historyStorage = Smart_money.BudgetHistoryStorage(
-            directoryURL: historyDirectory,
-            fileName: "history.json"
-        )
-
-        return Smart_money.BudgetViewModel(
-            income: income,
-            settings: Smart_money.BudgetSettings(
-                categories: categories,
-                currencyCode: "UAH"
-            ),
-            persistenceService: persistenceService,
-            allocationEngine: Smart_money.BudgetAllocationEngine(),
-            historyStorage: historyStorage
-        )
+        state.essentials.availableAmount = income
+        return AppBudgetViewModel(store: BudgetTestStore(state: state))
     }
 
     private func allocation(
-        in viewModel: Smart_money.BudgetViewModel,
+        in viewModel: Smart_money.AppBudgetViewModel,
         subcategoryID: UUID
     ) throws -> Smart_money.SubcategoryAllocation {
         try XCTUnwrap(

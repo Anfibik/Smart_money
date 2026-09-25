@@ -23,16 +23,15 @@ enum AppCurrencyFormatter {
             return "CN¥"
         case ForeignCurrencyType.rub.rawValue:
             return "₽"
+        case BaseCurrencyType.byn.rawValue:
+            return "Br"
         default:
             return currencyCode
         }
     }
 
     static func string(_ value: Double, currencyCode: String) -> String {
-        if currencyCode == "UAH" {
-            return "\(decimalString(value)) ₴"
-        }
-        if ForeignCurrencyType(rawValue: currencyCode) != nil {
+        if BaseCurrencyType(rawValue: currencyCode) != nil {
             return "\(decimalString(value)) \(symbol(for: currencyCode))"
         }
 

@@ -16,12 +16,19 @@ struct CurrencyInput: View {
     var autoFocus = false
     var showsDoneButton = true
     var externalFocus: Binding<Bool>? = nil
+    var preservedAmount: Double? = nil
 
     @FocusState private var isFocused: Bool
     @State private var didRequestAutoFocus = false
 
     var body: some View {
-        styledField
+        VStack(alignment: .leading, spacing: 4) {
+            styledField
+            if CurrencyInputFormatter.value(from: text) != preservedAmount,
+               !BudgetInputLimit.isValid(CurrencyInputFormatter.value(from: text), allowsNegative: allowsNegative) {
+                Text(BudgetInputLimit.message).font(.caption).foregroundStyle(.red)
+            }
+        }
             .onAppear {
                 updateText(text)
                 let shouldFocus = externalFocus?.wrappedValue == true || autoFocus

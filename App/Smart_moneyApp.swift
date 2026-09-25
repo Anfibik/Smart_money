@@ -17,3 +17,4 @@ struct Smart_moneyApp: App {
         }
     }
 }
+

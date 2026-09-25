@@ -44,24 +44,17 @@ struct CategoryAllocation: Identifiable, Hashable {
     let reservedAmount: Double
     let spentAmount: Double
     let remainingAmount: Double
+    let monthlyOpeningAmount: Double
     let monthlyIncomeAmount: Double
     let monthlyExpenseAmount: Double
     let monthlyOtherOutgoingAmount: Double
-    let lastIncomeToBankAmount: Double
     let subcategoryAllocations: [SubcategoryAllocation]
     let deficitAmount: Double
+    var housingPlannedAmount: Double = 0
 
-}
-
-struct BankAutoDistributionLine: Identifiable, Hashable {
-    let id: UUID
-    let name: String
-    let amount: Double
 }
 
 struct BudgetDistribution: Hashable {
     let income: Double
     let categoryAllocations: [CategoryAllocation]
-    let bankAmount: Double
-    let lastBankAutoDistributions: [BankAutoDistributionLine]
 }

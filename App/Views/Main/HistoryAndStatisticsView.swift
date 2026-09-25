@@ -2,15 +2,17 @@ import SwiftUI
 
 struct HistoryAndStatisticsView: View {
     @StateObject private var viewModel: HistoryAndStatisticsViewModel
+    @State private var expandedHistoryDays: Set<Date> = []
+    @ScaledMetric(relativeTo: .body) private var summaryCardHeight: CGFloat = 128
 
     private let summaryColumns = [
         GridItem(.flexible(), spacing: 12),
         GridItem(.flexible(), spacing: 12)
     ]
 
-    init(budgetViewModel: BudgetViewModel) {
+    init(budgetViewModel: AppBudgetViewModel) {
         _viewModel = StateObject(
-            wrappedValue: HistoryAndStatisticsViewModel(budgetViewModel: budgetViewModel)
+            wrappedValue: HistoryAndStatisticsViewModel(appBudgetViewModel: budgetViewModel)
         )
     }
 
@@ -19,7 +21,6 @@ struct HistoryAndStatisticsView: View {
             VStack(alignment: .leading, spacing: 16) {
                 periodControlsCard
                 summaryGrid
-                analyticsCard
                 historyCard
             }
             .padding()
@@ -27,47 +28,41 @@ struct HistoryAndStatisticsView: View {
         .background(AppTheme.appBackground.ignoresSafeArea())
         .navigationTitle("Статистика")
         .navigationBarTitleDisplayMode(.inline)
+        .onChange(of: viewModel.selectedMonth) { _, _ in
+            expandedHistoryDays.removeAll()
+        }
     }
 
     private var periodControlsCard: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Picker("Период", selection: $viewModel.periodMode) {
-                ForEach(HistoryPeriodMode.allCases) { mode in
-                    Text(mode.title).tag(mode)
-                }
-            }
-            .pickerStyle(.segmented)
-
-            switch viewModel.periodMode {
-            case .month:
-                selectionButton(
-                    title: "Выбранный месяц",
-                    value: viewModel.selectedMonth?.title() ?? "Выберите месяц"
-                ) {
-                    ForEach(viewModel.availableMonths) { month in
-                        Button(month.title()) {
-                            viewModel.selectedMonth = month
+            StatisticsPeriodScrollRow(
+                values: viewModel.availableYears.sorted(),
+                selection: Binding(
+                    get: { viewModel.selectedMonth?.year },
+                    set: { if let year = $0 { viewModel.selectCalendarYear(year) } }
+                ),
+                accessibilityTitle: "Год",
+                title: { String($0) }
+            )
+            Divider().overlay(AppTheme.mutedIcon.opacity(0.2))
+            StatisticsPeriodScrollRow(
+                values: viewModel.monthsInSelectedYear.map(\.month),
+                selection: Binding(
+                    get: { viewModel.selectedMonth?.month },
+                    set: { value in
+                        if let month = viewModel.monthsInSelectedYear.first(where: { $0.month == value }) {
+                            viewModel.selectCalendarMonth(month)
                         }
                     }
+                ),
+                accessibilityTitle: "Месяц",
+                title: { month in
+                    let formatter = DateFormatter()
+                    formatter.locale = Locale(identifier: "ru_RU")
+                    return formatter.standaloneMonthSymbols[month - 1].capitalized
                 }
-
-            case .year:
-                selectionButton(
-                    title: "Выбранный год",
-                    value: viewModel.selectedYear.map(String.init) ?? "Выберите год"
-                ) {
-                    ForEach(viewModel.availableYears, id: \.self) { year in
-                        Button(String(year)) {
-                            viewModel.selectedYear = year
-                        }
-                    }
-                }
-
-            case .allTime:
-                Text("Показываем весь период после последнего полного сброса.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            }
+            )
+            .id(viewModel.selectedMonth?.year)
         }
         .padding()
         .background(AppTheme.panelBackground)
@@ -76,7 +71,7 @@ struct HistoryAndStatisticsView: View {
 
     private var summaryGrid: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Сводка")
+            Text("Результаты месяца")
                 .font(.headline)
 
             LazyVGrid(columns: summaryColumns, spacing: 12) {
@@ -106,62 +101,12 @@ struct HistoryAndStatisticsView: View {
                 )
             }
 
-            Text("Внутренние переводы не входят в финансовую статистику, но отображаются в истории ниже.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
         }
         .padding()
         .background(AppTheme.panelBackground)
         .clipShape(RoundedRectangle(cornerRadius: 14))
     }
 
-    private var analyticsCard: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Аналитика расходов")
-                .font(.headline)
-
-            metricsStrip
-
-            analyticsSection(
-                title: "По категориям",
-                isEmpty: viewModel.summary.expenseByCategory.isEmpty
-            ) {
-                ForEach(viewModel.summary.expenseByCategory) { line in
-                    statLine(
-                        title: line.title,
-                        subtitle: percentageText(line.share),
-                        amount: line.amount,
-                        tint: AppTheme.warning
-                    )
-                }
-            }
-
-            analyticsSection(
-                title: "Карточки за период",
-                isEmpty: viewModel.summary.expenseSubcategoriesByCategory.isEmpty
-            ) {
-                ForEach(viewModel.summary.expenseSubcategoriesByCategory) { section in
-                    subcategoryStatsSection(section)
-                }
-            }
-        }
-        .padding()
-        .background(AppTheme.panelBackground)
-        .clipShape(RoundedRectangle(cornerRadius: 14))
-    }
-
-    private var metricsStrip: some View {
-        HStack(spacing: 12) {
-            compactMetric(
-                title: "Крупнейший расход",
-                value: currency(viewModel.summary.largestExpense)
-            )
-            compactMetric(
-                title: "Средний расход",
-                value: currency(viewModel.summary.averageExpense)
-            )
-        }
-    }
 
     private var historyCard: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -197,10 +142,18 @@ struct HistoryAndStatisticsView: View {
             } else {
                 VStack(spacing: 12) {
                     ForEach(viewModel.historySections) { section in
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(section.title)
-                                .font(.subheadline.weight(.semibold))
-
+                        DisclosureGroup(isExpanded: Binding(
+                            get: { expandedHistoryDays.contains(section.id) },
+                            set: { isExpanded in
+                                withAnimation(.easeInOut(duration: 0.22)) {
+                                    if isExpanded {
+                                        expandedHistoryDays.insert(section.id)
+                                    } else {
+                                        expandedHistoryDays.remove(section.id)
+                                    }
+                                }
+                            }
+                        )) {
                             VStack(spacing: 0) {
                                 ForEach(Array(section.events.enumerated()), id: \.element.id) { index, event in
                                     historyRow(for: event)
@@ -213,7 +166,18 @@ struct HistoryAndStatisticsView: View {
                             .padding(.vertical, 4)
                             .background(AppTheme.cardBackground)
                             .clipShape(RoundedRectangle(cornerRadius: 12))
+                        } label: {
+                            HStack {
+                                Text(section.title)
+                                    .font(.subheadline.weight(.semibold))
+                                Spacer()
+                                Text("\(section.events.count)")
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
+                            .foregroundStyle(AppTheme.primaryText)
                         }
+                        .tint(AppTheme.accent)
                     }
                 }
             }
@@ -223,164 +187,33 @@ struct HistoryAndStatisticsView: View {
         .clipShape(RoundedRectangle(cornerRadius: 14))
     }
 
-    private func selectionButton<MenuContent: View>(
-        title: String,
-        value: String,
-        @ViewBuilder content: () -> MenuContent
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(title)
-                .font(.subheadline.weight(.medium))
-
-            Menu(content: content) {
-                HStack {
-                    Text(value)
-                        .foregroundStyle(.primary)
-                    Spacer()
-                    Image(systemName: "chevron.down")
-                        .foregroundStyle(.secondary)
-                }
-                .padding(12)
-                .background(AppTheme.cardBackground)
-                .clipShape(RoundedRectangle(cornerRadius: 10))
-            }
-        }
-    }
-
     private func summaryCard(title: String, value: String, tint: Color, footnote: String) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title)
                 .font(.subheadline.weight(.medium))
                 .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
             Text(value)
                 .font(.title3.weight(.bold))
                 .foregroundStyle(tint)
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.45)
             Text(footnote)
                 .font(.caption)
                 .foregroundStyle(.secondary)
+                .lineLimit(2)
+                .minimumScaleFactor(0.8)
+            Spacer(minLength: 0)
         }
         .padding()
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .frame(height: summaryCardHeight, alignment: .topLeading)
         .background(AppTheme.cardBackground)
         .clipShape(RoundedRectangle(cornerRadius: 12))
     }
 
-    private func compactMetric(title: String, value: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            Text(value)
-                .font(.headline)
-        }
-        .padding()
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(AppTheme.cardBackground)
-        .clipShape(RoundedRectangle(cornerRadius: 12))
-    }
-
-    private func analyticsSection<Content: View>(
-        title: String,
-        isEmpty: Bool,
-        @ViewBuilder content: () -> Content
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(title)
-                .font(.subheadline.weight(.semibold))
-
-            if isEmpty {
-                emptyBlock(text: "Недостаточно данных для отображения.")
-            } else {
-                VStack(spacing: 10, content: content)
-            }
-        }
-    }
-
-    private func subcategoryStatsSection(_ section: BudgetSubcategoryStatSection) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(section.title)
-                    .font(.subheadline.weight(.semibold))
-
-                Spacer()
-
-                Text("\(currency(section.amount)) • \(percentageText(section.share))")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.secondary)
-            }
-            .padding(.horizontal, 2)
-
-            VStack(spacing: 8) {
-                ForEach(section.subcategories) { line in
-                    statLine(
-                        title: line.title,
-                        subtitle: percentageText(line.share),
-                        amount: line.amount,
-                        tint: AppTheme.highlight,
-                        iconName: line.iconName
-                    )
-                }
-            }
-        }
-    }
-
-    private func statLine(
-        title: String,
-        subtitle: String,
-        amount: Double,
-        tint: Color,
-        iconName: String? = nil
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 10) {
-                if let iconName {
-                    Image(systemName: iconName)
-                        .foregroundStyle(tint)
-                        .frame(width: 18)
-                }
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(.subheadline.weight(.medium))
-                    Text(subtitle)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-
-                Spacer()
-
-                Text(currency(amount))
-                    .font(.subheadline.weight(.semibold))
-            }
-
-            GeometryReader { geometry in
-                let width = max(0, geometry.size.width)
-                let ratio = normalizedBarRatio(amount: amount)
-
-                ZStack(alignment: .leading) {
-                    Capsule()
-                        .fill(AppTheme.cardBackground)
-                    Capsule()
-                        .fill(tint.opacity(0.75))
-                        .frame(width: ratio > 0 ? max(6, width * CGFloat(ratio)) : 0)
-                }
-            }
-            .frame(height: 8)
-        }
-        .padding()
-        .background(AppTheme.cardBackground)
-        .clipShape(RoundedRectangle(cornerRadius: 12))
-    }
-
-    private func normalizedBarRatio(amount: Double) -> Double {
-        guard amount.isFinite, amount > 0 else { return 0 }
-
-        let totalExpense = viewModel.summary.totalExpense
-        let denominator = max(amount, totalExpense)
-        guard denominator.isFinite, denominator > 0 else { return 0 }
-
-        return min(1, max(0, amount / denominator))
-    }
 
     private func historyRow(for event: BudgetHistoryEvent) -> some View {
         HStack(spacing: 12) {
@@ -430,18 +263,15 @@ struct HistoryAndStatisticsView: View {
         AppCurrencyFormatter.string(value, currencyCode: viewModel.currencyCode)
     }
 
-    private func percentageText(_ share: Double) -> String {
-        "\(Int((share * 100).rounded()))%"
-    }
 
     private func eventAmountText(for event: BudgetHistoryEvent) -> String {
         let prefix: String
         switch event.type {
         case .income, .manualCardDeposit:
             prefix = "+"
-        case .expense:
+        case .expense, .currencyWithdrawal:
             prefix = "-"
-        case .transferToFreeCapital, .transferFromFreeCapital, .categoryReallocation, .currencyConversion:
+        case .categoryReallocation, .currencyConversion:
             prefix = ""
         }
         return "\(prefix)\(AppCurrencyFormatter.string(event.amount, currencyCode: event.currencyCode))"
@@ -451,19 +281,58 @@ struct HistoryAndStatisticsView: View {
         switch event.type {
         case .income, .manualCardDeposit:
             return AppTheme.positive
-        case .expense:
+        case .expense, .currencyWithdrawal:
             return AppTheme.negative
-        case .transferToFreeCapital, .transferFromFreeCapital, .categoryReallocation, .currencyConversion:
+        case .categoryReallocation, .currencyConversion:
             return AppTheme.info
         }
     }
 }
 
+/// The centered item is selected by scrolling; tapping a neighbor also selects it.
+private struct StatisticsPeriodScrollRow: View {
+    let values: [Int]
+    @Binding var selection: Int?
+    let accessibilityTitle: String
+    let title: (Int) -> String
+
+    var body: some View {
+        GeometryReader { geometry in
+            let itemWidth = max(1, (geometry.size.width - 16) / 3)
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: 8) {
+                    ForEach(values, id: \.self) { value in
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.22)) {
+                                selection = value
+                            }
+                        } label: {
+                            Text(title(value))
+                                .font(.subheadline.weight(selection == value ? .semibold : .regular))
+                                .foregroundStyle(selection == value ? AppTheme.primaryText : .secondary)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.7)
+                                .frame(width: itemWidth, height: 38)
+                                .background(Capsule().fill(selection == value ? AppTheme.accent.opacity(0.2) : .clear))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("\(accessibilityTitle): \(title(value))")
+                        .accessibilityAddTraits(selection == value ? .isSelected : [])
+                        .id(value)
+                    }
+                }
+                .scrollTargetLayout()
+            }
+            .contentMargins(.horizontal, (geometry.size.width - itemWidth) / 2, for: .scrollContent)
+            .scrollTargetBehavior(.viewAligned)
+            .scrollPosition(id: $selection, anchor: .center)
+        }
+        .frame(height: 38)
+    }
+}
+
 struct BudgetHistoryView: View {
-    @ObservedObject var budgetViewModel: BudgetViewModel
-    @State private var pendingEventToRevert: BudgetHistoryEvent?
-    @State private var isShowingRevertConfirmation = false
-    @State private var isShowingRevertFailure = false
+    @ObservedObject var budgetViewModel: AppBudgetViewModel
 
     private var editablePeriodEntries: [BudgetHistoryPresentationEntry] {
         let calendar = Calendar.current
@@ -484,6 +353,8 @@ struct BudgetHistoryView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
+                Text("Отмена доступна для последней операции за сегодня или вчера в текущем месяце. Операции закрытого месяца нельзя отменять.")
+                    .font(.caption).foregroundStyle(.secondary)
                 if editablePeriodEntries.isEmpty {
                     emptyBlock(text: "За сегодня и вчера операций нет.")
                 } else {
@@ -492,7 +363,7 @@ struct BudgetHistoryView: View {
                             historyRow(
                                 for: entry,
                                 canRevert: index == 0
-                                    && budgetViewModel.canRevertHistoryEvent(id: entry.event.id)
+                                    && budgetViewModel.canUndoHistoryEntry(id: entry.event.id)
                             )
 
                             if index < editablePeriodEntries.count - 1 {
@@ -508,25 +379,9 @@ struct BudgetHistoryView: View {
             .padding()
         }
         .background(AppTheme.appBackground.ignoresSafeArea())
+        .budgetOperationStatus(budgetViewModel)
         .navigationTitle("История")
         .navigationBarTitleDisplayMode(.inline)
-        .alert("Удалить операцию?", isPresented: $isShowingRevertConfirmation) {
-            Button("Отмена", role: .cancel) {}
-            Button("Удалить", role: .destructive) {
-                guard let event = pendingEventToRevert else { return }
-                if !budgetViewModel.revertHistoryEvent(id: event.id) {
-                    isShowingRevertFailure = true
-                }
-                pendingEventToRevert = nil
-            }
-        } message: {
-            Text("Показатели будут возвращены к состоянию без выбранной операции.")
-        }
-        .alert("Операцию нельзя удалить", isPresented: $isShowingRevertFailure) {
-            Button("ОК", role: .cancel) {}
-        } message: {
-            Text("Удалять операции можно только по очереди, начиная с последней операции за сегодня или вчера.")
-        }
     }
 
     private func historyRow(
@@ -575,8 +430,13 @@ struct BudgetHistoryView: View {
                 .foregroundStyle(eventColor(for: event))
 
             Button(role: .destructive) {
-                pendingEventToRevert = event
-                isShowingRevertConfirmation = true
+                Task {
+                    do {
+                        try await budgetViewModel.performSavedAction {
+                            try budgetViewModel.undoHistoryEntry(id: event.id)
+                        }
+                    } catch { budgetViewModel.showOperationError(error) }
+                }
             } label: {
                 Image(systemName: "trash")
                     .font(.subheadline.weight(.semibold))
@@ -589,7 +449,7 @@ struct BudgetHistoryView: View {
             .accessibilityHint(
                 canRevert
                     ? "Отменяет последнюю операцию"
-                    : "Сначала отмените более поздние операции"
+                    : "Отмена доступна только последней операции текущего месяца"
             )
         }
         .padding(.horizontal, 12)
@@ -607,7 +467,10 @@ struct BudgetHistoryView: View {
     }
 
     private func currency(_ value: Double) -> String {
-        AppCurrencyFormatter.string(value, currencyCode: budgetViewModel.settings.currencyCode)
+        AppCurrencyFormatter.string(
+            value,
+            currencyCode: budgetViewModel.state?.currencyCode ?? "UAH"
+        )
     }
 
     private func eventAmountText(for event: BudgetHistoryEvent) -> String {
@@ -615,9 +478,9 @@ struct BudgetHistoryView: View {
         switch event.type {
         case .income, .manualCardDeposit:
             prefix = "+"
-        case .expense:
+        case .expense, .currencyWithdrawal:
             prefix = "-"
-        case .transferToFreeCapital, .transferFromFreeCapital, .categoryReallocation, .currencyConversion:
+        case .categoryReallocation, .currencyConversion:
             prefix = ""
         }
         return "\(prefix)\(AppCurrencyFormatter.string(event.amount, currencyCode: event.currencyCode))"
@@ -627,9 +490,9 @@ struct BudgetHistoryView: View {
         switch event.type {
         case .income, .manualCardDeposit:
             return AppTheme.positive
-        case .expense:
+        case .expense, .currencyWithdrawal:
             return AppTheme.negative
-        case .transferToFreeCapital, .transferFromFreeCapital, .categoryReallocation, .currencyConversion:
+        case .categoryReallocation, .currencyConversion:
             return AppTheme.info
         }
     }

@@ -21,7 +21,44 @@ enum SubcategoryFundingMode: String, Codable, Hashable {
     case manualOnly
 }
 
+/// Валюта всего бюджета приложения. Отдельная валютная карточка использует
+/// свой более узкий список и не меняет базовую валюту.
+enum BaseCurrencyType: String, Codable, CaseIterable, Hashable, Identifiable {
+    case uah = "UAH"
+    case usd = "USD"
+    case eur = "EUR"
+    case gbp = "GBP"
+    case chf = "CHF"
+    case pln = "PLN"
+    case cad = "CAD"
+    case jpy = "JPY"
+    case cny = "CNY"
+    case rub = "RUB"
+    case byn = "BYN"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .uah: return "UAH - Украинская гривна"
+        case .usd: return "USD - Доллар США"
+        case .eur: return "EUR - Евро"
+        case .gbp: return "GBP - Фунт стерлингов"
+        case .chf: return "CHF - Швейцарский франк"
+        case .pln: return "PLN - Польский злотый"
+        case .cad: return "CAD - Канадский доллар"
+        case .jpy: return "JPY - Японская иена"
+        case .cny: return "CNY - Китайский юань"
+        case .rub: return "RUB - Российский рубль"
+        case .byn: return "BYN - Белорусский рубль"
+        }
+    }
+}
+
 enum ForeignCurrencyType: String, Codable, CaseIterable, Hashable, Identifiable {
+    static func available(excluding baseCode: String) -> [ForeignCurrencyType] {
+        allCases.filter { $0.rawValue != baseCode }
+    }
     case usd = "USD"
     case eur = "EUR"
     case gbp = "GBP"
@@ -78,12 +115,9 @@ enum SystemSubcategoryKey: String, Codable, CaseIterable, Hashable {
     case subscriptions
     case entertainment
     case emergencyFund
-    case debt
-    case credit
-    case investments
-    case business
     case currency
     case goal
+    case savings
 
     /// Для этих базовых карточек минимальная сумма является обязательной
     /// и не может быть отключена пользователем.
@@ -136,18 +170,12 @@ enum SystemSubcategoryKey: String, Codable, CaseIterable, Hashable {
             return "Досуг"
         case .emergencyFund:
             return "Подушка"
-        case .debt:
-            return "Долг"
-        case .credit:
-            return "Кредит"
-        case .investments:
-            return "Инвестиции"
-        case .business:
-            return "Бизнес"
         case .currency:
             return "Валюта"
         case .goal:
             return "Цель"
+        case .savings:
+            return "Накопления"
         }
     }
 
@@ -191,18 +219,12 @@ enum SystemSubcategoryKey: String, Codable, CaseIterable, Hashable {
             return "sparkles"
         case .emergencyFund:
             return "shield.fill"
-        case .debt:
-            return "banknote.fill"
-        case .credit:
-            return "creditcard.fill"
-        case .investments:
-            return "chart.line.uptrend.xyaxis"
-        case .business:
-            return "briefcase.fill"
         case .currency:
             return "dollarsign.arrow.circlepath"
         case .goal:
             return "target"
+        case .savings:
+            return "banknote.fill"
         }
     }
 
@@ -250,18 +272,12 @@ enum SystemSubcategoryKey: String, Codable, CaseIterable, Hashable {
             return .entertainment
         case "подушка":
             return .emergencyFund
-        case "долг":
-            return .debt
-        case "кредит":
-            return .credit
-        case "инвестиции":
-            return .investments
-        case "бизнес":
-            return .business
         case "валюта":
             return .currency
         case "цель":
             return .goal
+        case "накопления":
+            return .savings
         default:
             return nil
         }
@@ -324,7 +340,7 @@ struct Subcategory: Identifiable, Codable, Hashable {
         maxLimit: Double? = nil,
         priority: Int = 1,
         fundingMode: SubcategoryFundingMode = .automatic,
-        moneyBehavior: CardMoneyBehavior = .allocatedExpense,
+        moneyBehavior: CardMoneyBehavior = .financeAccount,
         balanceCurrencyCode: String? = nil,
         spentAmount: Double = 0
     ) {
@@ -376,102 +392,6 @@ struct Subcategory: Identifiable, Codable, Hashable {
 
     var participatesInAutomaticAllocation: Bool {
         fundingMode == .automatic
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case id
-        case name
-        case isSystem
-        case isRequired
-        case isVisible
-        case systemKey
-        case iconName
-        case percentage
-        case fixedMinimumPercentage
-        case minLimit
-        case requiresMinimumAmount
-        case maxLimit
-        case priority
-        case fundingMode
-        case moneyBehavior
-        case balanceCurrencyCode
-        case spentAmount
-    }
-
-    init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-
-        id = try container.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
-        name = try container.decode(String.self, forKey: .name)
-        isSystem = try container.decodeIfPresent(Bool.self, forKey: .isSystem) ?? false
-        systemKey = try container.decodeIfPresent(SystemSubcategoryKey.self, forKey: .systemKey)
-            ?? SystemSubcategoryKey.inferred(from: name, isSystem: isSystem)
-        isRequired = try container.decodeIfPresent(Bool.self, forKey: .isRequired)
-            ?? Self.defaultRequiredState(isSystem: isSystem, systemKey: systemKey)
-        isVisible = try container.decodeIfPresent(Bool.self, forKey: .isVisible) ?? true
-        percentage = try container.decodeIfPresent(Double.self, forKey: .percentage) ?? 0
-        fixedMinimumPercentage = try container.decodeIfPresent(Double.self, forKey: .fixedMinimumPercentage)
-        minLimit = try container.decodeIfPresent(Double.self, forKey: .minLimit)
-        let decodedMinimumRequirement = try container.decodeIfPresent(
-            Bool.self,
-            forKey: .requiresMinimumAmount
-        ) ?? false
-        requiresMinimumAmount = systemKey?.requiresPermanentMinimumAmount == true
-            || decodedMinimumRequirement
-        maxLimit = try container.decodeIfPresent(Double.self, forKey: .maxLimit)
-        priority = try container.decodeIfPresent(Int.self, forKey: .priority) ?? 1
-        fundingMode = try container.decodeIfPresent(SubcategoryFundingMode.self, forKey: .fundingMode) ?? .automatic
-        let decodedMoneyBehavior = try container.decodeIfPresent(
-            CardMoneyBehavior.self,
-            forKey: .moneyBehavior
-        )
-        moneyBehavior = systemKey == .currency
-            ? .financeAccount
-            : (decodedMoneyBehavior ?? .allocatedExpense)
-        balanceCurrencyCode = try container.decodeIfPresent(String.self, forKey: .balanceCurrencyCode)
-        spentAmount = try container.decodeIfPresent(Double.self, forKey: .spentAmount) ?? 0
-
-        if let decodedIconName = try container.decodeIfPresent(String.self, forKey: .iconName) {
-            iconName = SubcategoryIconCatalog.normalized(decodedIconName)
-        } else {
-            iconName = SubcategoryIconCatalog.defaultSystemIcon(
-                for: systemKey,
-                fallbackName: name,
-                isSystem: isSystem
-            )
-        }
-
-        if systemKey == .currency {
-            percentage = 0
-            fixedMinimumPercentage = nil
-            minLimit = nil
-            requiresMinimumAmount = false
-            maxLimit = nil
-            fundingMode = .manualOnly
-            balanceCurrencyCode = balanceCurrencyCode ?? ForeignCurrencyType.usd.rawValue
-        }
-        normalizeBudgetParameters()
-    }
-
-    func encode(to encoder: Encoder) throws {
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(id, forKey: .id)
-        try container.encode(name, forKey: .name)
-        try container.encode(isSystem, forKey: .isSystem)
-        try container.encode(isRequired, forKey: .isRequired)
-        try container.encode(isVisible, forKey: .isVisible)
-        try container.encodeIfPresent(systemKey, forKey: .systemKey)
-        try container.encode(iconName, forKey: .iconName)
-        try container.encode(percentage, forKey: .percentage)
-        try container.encodeIfPresent(fixedMinimumPercentage, forKey: .fixedMinimumPercentage)
-        try container.encodeIfPresent(minLimit, forKey: .minLimit)
-        try container.encode(requiresMinimumAmount, forKey: .requiresMinimumAmount)
-        try container.encodeIfPresent(maxLimit, forKey: .maxLimit)
-        try container.encode(priority, forKey: .priority)
-        try container.encode(fundingMode, forKey: .fundingMode)
-        try container.encode(moneyBehavior, forKey: .moneyBehavior)
-        try container.encodeIfPresent(balanceCurrencyCode, forKey: .balanceCurrencyCode)
-        try container.encode(spentAmount, forKey: .spentAmount)
     }
 
     private static func defaultRequiredState(

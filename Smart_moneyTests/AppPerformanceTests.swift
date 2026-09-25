@@ -6,34 +6,24 @@ import XCTest
 @MainActor
 final class AppPerformanceTests: XCTestCase {
     func testLargeBudgetAllocationPerformance() {
-        let settings = makeLargeSettings(cardsPerCategory: 200)
-        let engine = Smart_money.BudgetAllocationEngine()
-        let options = measureOptions(iterations: 10)
-        var allocatedTotal = 0.0
-
-        measure(
-            metrics: [XCTClockMetric(), XCTCPUMetric(), XCTMemoryMetric()],
-            options: options
-        ) {
-            var baselines: [UUID: Double] = [:]
-            var allocations: [UUID: Double] = [:]
-            var bankBalance = 0.0
-            var categoryRemainders: [UUID: Double] = [:]
-            var automaticDistributions: [UUID: Double] = [:]
-
-            engine.applyIncomeDelta(
-                1_000_000,
-                settings: settings,
-                categoryTargetBaselineByID: &baselines,
-                allocatedBySubcategoryID: &allocations,
-                bankBalance: &bankBalance,
-                lastIncomeToBankByCategoryID: &categoryRemainders,
-                lastBankAutoDistributedBySubcategoryID: &automaticDistributions
-            )
-
-            allocatedTotal = allocations.values.reduce(0, +) + bankBalance
+        var fixture = makeTestBudgetState()
+        fixture.wants.cards = (0..<200).map { _ in
+            ExpenseCardState(kind: .custom, name: "Card", iconName: "circle")
         }
-
+        fixture.finance.accounts = (0..<200).map { index in
+            FinanceAccountState(kind: .savings, name: "Накопления", iconName: "banknote",
+                targetAmount: index.isMultiple(of: 7) ? 15_000 : nil,
+                fundingRule: FinanceFundingRule(weight: Double(index % 10 + 1),
+                    minimumBalance: Double(index % 5 * 100)))
+        }
+        var allocatedTotal = 0.0
+        measure(metrics: [XCTClockMetric(), XCTCPUMetric(), XCTMemoryMetric()],
+                options: measureOptions(iterations: 10)) {
+            var state = fixture
+            try! CoreBudgetEngine().distributeIncome(1_000_000, for: fixture.period, in: &state)
+            try! FinanceEngine().distributeAvailableIncome(in: &state)
+            allocatedTotal = state.domesticRemainingAmount
+        }
         XCTAssertEqual(allocatedTotal, 1_000_000, accuracy: 0.01)
     }
 
@@ -55,46 +45,23 @@ final class AppPerformanceTests: XCTestCase {
     }
 
     func testBudgetViewModelColdStartPerformance() throws {
-        let events = makeHistoryEvents(count: 3_000)
+        let state = makeStateWithHistory(count: 3_000)
         let directory = makeTemporaryDirectory(named: "cold-start")
-        let writer = Smart_money.BudgetHistoryStorage(
-            directoryURL: directory,
-            fileName: "history.json"
-        )
-        writer.replaceAll(events)
-
-        let options = measureOptions(iterations: 5)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let writer = AppBudgetStateStore(directoryURL: directory)
+        XCTAssertTrue(writer.save(state))
+        XCTAssertTrue(writer.flushPendingSave())
         var loadedEventCount = 0
-
-        measure(
-            metrics: [XCTClockMetric(), XCTCPUMetric(), XCTMemoryMetric()],
-            options: options
-        ) {
-            let suiteName = "AppPerformanceTests-cold-\(UUID().uuidString)"
-            let defaults = UserDefaults(suiteName: suiteName)!
-            let viewModel = Smart_money.BudgetViewModel(
-                income: 0,
-                settings: Smart_money.BudgetSettings(),
-                persistenceService: Smart_money.PersistenceService(
-                    defaults: defaults,
-                    storageKey: "budget-state"
-                ),
-                allocationEngine: Smart_money.BudgetAllocationEngine(),
-                historyStorage: Smart_money.BudgetHistoryStorage(
-                    directoryURL: directory,
-                    fileName: "history.json"
-                )
-            )
+        measure(metrics: [XCTClockMetric(), XCTCPUMetric(), XCTMemoryMetric()],
+                options: measureOptions(iterations: 5)) {
+            let viewModel = AppBudgetViewModel(store: AppBudgetStateStore(directoryURL: directory))
             loadedEventCount = viewModel.historyEvents.count
-            defaults.removePersistentDomain(forName: suiteName)
         }
-
-        XCTAssertEqual(loadedEventCount, events.count)
+        XCTAssertEqual(loadedEventCount, state.history.count)
     }
 
     func testStatisticsInterfaceLayoutPerformance() {
-        let events = makeHistoryEvents(count: 600)
-        let viewModel = makeBudgetViewModel(historyEvents: events)
+        let viewModel = AppBudgetViewModel(store: BudgetTestStore(state: makeStateWithHistory(count: 600)))
         let options = measureOptions(iterations: 1)
         var renderedSize = CGSize.zero
 
@@ -143,28 +110,6 @@ final class AppPerformanceTests: XCTestCase {
         return options
     }
 
-    private func makeLargeSettings(cardsPerCategory: Int) -> Smart_money.BudgetSettings {
-        let categoryPercentages: [Double] = [60, 15, 25]
-        let categories = Smart_money.ExpenseCategoryType.allCases.enumerated().map { categoryIndex, type in
-            let subcategories = (0..<cardsPerCategory).map { cardIndex in
-                Smart_money.Subcategory(
-                    name: "Card \(categoryIndex)-\(cardIndex)",
-                    iconName: "creditcard.fill",
-                    percentage: Double((cardIndex % 10) + 1),
-                    minLimit: Double((cardIndex % 5) * 100),
-                    maxLimit: cardIndex.isMultiple(of: 7) ? 15_000 : nil,
-                    priority: (cardIndex % 3) + 1
-                )
-            }
-            return Smart_money.ExpenseCategory(
-                type: type,
-                percentage: categoryPercentages[categoryIndex],
-                subcategories: subcategories
-            )
-        }
-        return Smart_money.BudgetSettings(categories: categories, currencyCode: "UAH")
-    }
-
     private func makeHistoryEvents(count: Int) -> [Smart_money.BudgetHistoryEvent] {
         let calendar = performanceCalendar
         let now = Date()
@@ -191,28 +136,24 @@ final class AppPerformanceTests: XCTestCase {
         }
     }
 
-    private func makeBudgetViewModel(
-        historyEvents: [Smart_money.BudgetHistoryEvent]
-    ) -> Smart_money.BudgetViewModel {
-        let directory = makeTemporaryDirectory(named: "interface")
-        let historyStorage = Smart_money.BudgetHistoryStorage(
-            directoryURL: directory,
-            fileName: "history.json"
-        )
-        historyStorage.replaceAll(historyEvents)
-        let suiteName = "AppPerformanceTests-interface-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
-
-        return Smart_money.BudgetViewModel(
-            income: 0,
-            settings: Smart_money.BudgetSettings(),
-            persistenceService: Smart_money.PersistenceService(
-                defaults: defaults,
-                storageKey: "budget-state"
-            ),
-            allocationEngine: Smart_money.BudgetAllocationEngine(),
-            historyStorage: historyStorage
-        )
+    private func makeStateWithHistory(count: Int) -> AppBudgetState {
+        var state = makeTestBudgetState()
+        let period = state.period
+        var entries: [AppBudgetHistoryEntry] = []
+        let now = Date()
+        for index in 0..<count {
+            let before = state
+            try! CoreBudgetEngine().distributeIncome(100, for: period, in: &state)
+            try! FinanceEngine().distributeAvailableIncome(in: &state)
+            entries.append(AppBudgetHistoryEntry(
+                createdAt: now.addingTimeInterval(Double(index - count)),
+                operation: AppBudgetHistoryOperation(kind: .income, amount: 100,
+                    currencyCode: "UAH", title: "Доход", iconName: "plus"),
+                undoDelta: AppBudgetOperationDelta(before: before, after: state)!
+            ))
+        }
+        state.history = entries
+        return state
     }
 
     private func makeTemporaryDirectory(named name: String) -> URL {
