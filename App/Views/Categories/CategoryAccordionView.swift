@@ -11,7 +11,6 @@ struct CategoryAccordionView: View {
     @State private var editSubcategoryTarget: EditSubcategoryTarget?
     @State private var addSubcategoryTarget: AddSubcategoryTarget?
     @State private var expenseInput = ""
-    @State private var expenseFundingStrategy: ExpenseFundingStrategy = .categoryFirst
     @State private var editNameInput = ""
     @State private var editIconName = ""
 
@@ -32,12 +31,10 @@ struct CategoryAccordionView: View {
                 ExpenseSheetView(
                     target: target, currencyCode: currencyCode,
                     currentCardAmount: distribution.categoryAllocations.first { $0.type == target.categoryType }?.availableAmount ?? 0,
-                    fundingPreview: financeViewModel.expenseFundingPreview(categoryType: target.categoryType,
-                        subcategoryID: target.subcategoryID, amount: CurrencyInputFormatter.value(from: expenseInput)),
                     historyEntries: financeViewModel.historyEntries,
                     managementDestination: editor(target.editTarget, embedded: true),
-                    expenseInput: $expenseInput, fundingStrategy: $expenseFundingStrategy,
-                    onPay: { amount, _ in
+                    expenseInput: $expenseInput,
+                    onPay: { amount in
                         try await financeViewModel.performSavedAction {
                             try financeViewModel.registerExpense(category: shared(target.categoryType),
                                 cardID: target.subcategoryID, amount: amount, for: BudgetPeriod(date: Date()))

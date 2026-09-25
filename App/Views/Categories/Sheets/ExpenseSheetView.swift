@@ -4,12 +4,10 @@ struct ExpenseSheetView<ManagementDestination: View>: View {
     let target: ExpenseTarget
     let currencyCode: String
     let currentCardAmount: Double
-    let fundingPreview: ExpenseFundingPreview?
     let historyEntries: [AppBudgetHistoryEntry]
     let managementDestination: ManagementDestination
     @Binding var expenseInput: String
-    @Binding var fundingStrategy: ExpenseFundingStrategy
-    let onPay: (Double, ExpenseFundingStrategy) async throws -> Void
+    let onPay: (Double) async throws -> Void
     let onHide: () async throws -> Void
     let onCancel: () -> Void
 
@@ -21,10 +19,8 @@ struct ExpenseSheetView<ManagementDestination: View>: View {
         CurrencyInputFormatter.value(from: expenseInput, allowsNegative: false)
     }
 
-    private var canPay: Bool {
-        guard !isSubmitting, BudgetInputLimit.isValid(enteredAmount), enteredAmount > 0 else { return false }
-
-        return fundingPreview?.canPay ?? false
+    var canPay: Bool {
+        !isSubmitting && BudgetInputLimit.isValid(enteredAmount) && enteredAmount > 0
     }
 
     var body: some View {
@@ -137,7 +133,7 @@ struct ExpenseSheetView<ManagementDestination: View>: View {
             guard !isSubmitting else { return }
             isSubmitting = true
             defer { isSubmitting = false }
-            do { try await onPay(amount, fundingStrategy) }
+            do { try await onPay(amount) }
             catch { errorMessage = "Не удалось записать расход. Проверьте дату телефона и повторите попытку. Данные не изменены." }
         }
     }

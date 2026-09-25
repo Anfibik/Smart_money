@@ -184,10 +184,6 @@ final class CurrentBudgetModelIntegrationTests: XCTestCase {
     func testFoodCanUseEntireEssentialsBalanceDespiteHousingHint() throws {
         let viewModel = makePoolViewModel()
         let foodID = try subcategoryID(.food, in: viewModel)
-        let preview = try XCTUnwrap(viewModel.expenseFundingPreview(
-            categoryType: .essentials, subcategoryID: foodID, amount: 55_000, fundingStrategy: .categoryFirst
-        ))
-        XCTAssertTrue(preview.canPay)
         XCTAssertTrue(viewModel.addExpenseWithAutomaticForcedCoverage(
             categoryType: .essentials, subcategoryID: foodID, amount: 55_000
         ))
@@ -229,8 +225,7 @@ final class CurrentBudgetModelIntegrationTests: XCTestCase {
             viewModel.addExpenseWithAutomaticForcedCoverage(
                 categoryType: .essentials,
                 subcategoryID: foodID,
-                amount: 55_001,
-                fundingStrategy: .categoryFirst
+                amount: 55_001
             )
         )
 

@@ -1,8 +1,29 @@
 import XCTest
+import SwiftUI
 @testable import Smart_money
 
 @MainActor
 final class HistoryPresentationTests: XCTestCase {
+    func testExpenseFormValidatesAmountWithoutRequiringBudgetCoverage() {
+        let id = UUID()
+        let edit = EditSubcategoryTarget(subcategoryID: id, categoryType: .essentials,
+            categoryTitle: "Основные", subcategoryName: "Питание", isSystem: true,
+            isRequired: true, minimumRequirementIsLocked: false, fundingMode: .automatic,
+            budgetBehavior: .sharedPool, moneyBehavior: .expenseTracker, currencyCode: "UAH")
+        let target = ExpenseTarget(categoryType: .essentials, subcategoryID: id,
+            subcategoryName: "Питание", currencyCode: "UAH", budgetBehavior: .sharedPool,
+            moneyBehavior: .expenseTracker, systemKey: .food, editTarget: edit)
+        for balance in [100.0, 0, -100] {
+            for (input, expected) in [("", false), ("0", false), ("0,01", true),
+                ("200", true), ("1000000000", true), ("1000000001", false)] {
+                let form = ExpenseSheetView(target: target, currencyCode: "UAH",
+                    currentCardAmount: balance, historyEntries: [], managementDestination: EmptyView(),
+                    expenseInput: .constant(input), onPay: { _ in }, onHide: {}, onCancel: {})
+                XCTAssertEqual(form.canPay, expected, "Input: \(input); balance: \(balance)")
+            }
+        }
+    }
+
     func testCurrencyOperationsStayInCardHistoryButNotInGeneralStatistics() throws {
         for currencyCode in ["USD", "UAH"] {
             var state = makeTestBudgetState()

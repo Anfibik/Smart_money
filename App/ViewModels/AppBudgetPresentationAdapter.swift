@@ -450,28 +450,24 @@ extension AppBudgetViewModel {
     func addExpense(
         categoryType: ExpenseCategoryType,
         subcategoryID: UUID,
-        amount: Double,
-        fundingStrategy: ExpenseFundingStrategy = .categoryFirst
+        amount: Double
     ) {
         _ = payExpense(
             categoryType: categoryType,
             subcategoryID: subcategoryID,
-            amount: amount,
-            fundingStrategy: fundingStrategy
+            amount: amount
         )
     }
 
     func addExpenseWithAutomaticForcedCoverage(
         categoryType: ExpenseCategoryType,
         subcategoryID: UUID,
-        amount: Double,
-        fundingStrategy: ExpenseFundingStrategy = .categoryFirst
+        amount: Double
     ) -> Bool {
         payExpense(
             categoryType: categoryType,
             subcategoryID: subcategoryID,
-            amount: amount,
-            fundingStrategy: fundingStrategy
+            amount: amount
         )
     }
 
@@ -479,45 +475,14 @@ extension AppBudgetViewModel {
         categoryType: ExpenseCategoryType,
         subcategoryID: UUID,
         amount: Double,
-        allocations: [UUID: Double],
-        fundingStrategy: ExpenseFundingStrategy = .categoryFirst
+        allocations: [UUID: Double]
     ) -> Bool {
         payExpense(
             categoryType: categoryType,
             subcategoryID: subcategoryID,
-            amount: amount,
-            fundingStrategy: fundingStrategy
+            amount: amount
         )
     }
-
-
-    func expenseFundingPreview(
-        categoryType: ExpenseCategoryType,
-        subcategoryID: UUID,
-        amount: Double,
-        fundingStrategy: ExpenseFundingStrategy = .categoryFirst
-    ) -> ExpenseFundingPreview? {
-        guard amount > 0, state != nil else { return nil }
-        if sharedKind(categoryType) != nil {
-            return ExpenseFundingPreview(
-                amount: amount,
-                immediateLines: [
-                    ExpenseFundingLine(
-                        subcategoryID: nil,
-                        title: "Бюджет «\(categoryType.title)»",
-                        iconName: "square.stack.3d.up.fill",
-                        amount: amount,
-                        kind: .categoryPool
-                    )
-                ],
-                confirmationLines: [],
-                uncoveredAmount: 0
-            )
-        }
-
-        return nil
-    }
-
     func availableRecommendedCards(
         for categoryType: ExpenseCategoryType
     ) -> [RecommendedCardTemplate] {
@@ -659,8 +624,7 @@ extension AppBudgetViewModel {
     private func payExpense(
         categoryType: ExpenseCategoryType,
         subcategoryID: UUID,
-        amount: Double,
-        fundingStrategy: ExpenseFundingStrategy = .categoryFirst
+        amount: Double
     ) -> Bool {
         guard let shared = sharedKind(categoryType) else { return false }
         do {

@@ -51,6 +51,13 @@ PersistenceService, DashboardView и отдельный BudgetHistoryStorage у�
 
 ## 2. Старый «порядок списания» — заменить, затем удалить
 
+**Статус: реализовано.** ExpenseFundingPreview, ExpenseFundingStrategy, модели
+строк и генератор preview удалены. Форма расходов проверяет положительную сумму,
+BudgetInputLimit и isSubmitting напрямую; onPay принимает только сумму.
+У старых команд-обёрток удалён неиспользуемый параметр стратегии; сами команды
+оставлены для пункта 3. Тесты не зависят от удалённого preview. Добавлена проверка
+доступности оплаты при положительном, нулевом и отрицательном балансе категории.
+
 **Файлы:** `BudgetPresentationModels.swift:26`,
 `AppBudgetPresentationAdapter.swift:501`, `CategoryAccordionView.swift:15`,
 `ExpenseSheetView.swift:7`.

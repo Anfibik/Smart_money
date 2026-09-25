@@ -635,8 +635,7 @@ final class AppBudgetViewModelTests: XCTestCase {
         viewModel.addExpense(
             categoryType: .essentials,
             subcategoryID: food.id,
-            amount: 100,
-            fundingStrategy: .categoryFirst
+            amount: 100
         )
 
         XCTAssertEqual(viewModel.historyEvents.map(\.type), [.expense, .income, .income])
