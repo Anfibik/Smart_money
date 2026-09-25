@@ -490,13 +490,6 @@ extension AppBudgetViewModel {
         )
     }
 
-    func expenseCoverageRequirement(
-        categoryType: ExpenseCategoryType,
-        subcategoryID: UUID,
-        amount: Double
-    ) -> CategoryCoverageRequirement? {
-        nil
-    }
 
     func expenseFundingPreview(
         categoryType: ExpenseCategoryType,
@@ -590,12 +583,6 @@ extension AppBudgetViewModel {
         }
     }
 
-    func newSubcategoryCoverageRequirement(
-        categoryType: ExpenseCategoryType,
-        minLimit: Double
-    ) -> CategoryCoverageRequirement? {
-        nil
-    }
 
     @discardableResult
     func addCustomSubcategory(
@@ -619,50 +606,6 @@ extension AppBudgetViewModel {
         )
     }
 
-    func addCustomSubcategoryWithAutomaticForcedCoverage(
-        categoryType: ExpenseCategoryType,
-        name: String,
-        iconName: String,
-        percentage: Double,
-        minLimit: Double,
-        maxLimit: Double,
-        priority: SubcategoryPriorityLevel,
-        requiresMinimumAmount: Bool = false
-    ) -> Result<UUID, AddSubcategoryError> {
-        addCustomSubcategory(
-            categoryType: categoryType,
-            name: name,
-            iconName: iconName,
-            percentage: percentage,
-            minLimit: minLimit,
-            maxLimit: maxLimit,
-            priority: priority,
-            requiresMinimumAmount: requiresMinimumAmount
-        )
-    }
-
-    func addCustomSubcategoryWithManualForcedCoverage(
-        categoryType: ExpenseCategoryType,
-        name: String,
-        iconName: String,
-        percentage: Double,
-        minLimit: Double,
-        maxLimit: Double,
-        priority: SubcategoryPriorityLevel,
-        allocations: [UUID: Double],
-        requiresMinimumAmount: Bool = false
-    ) -> Result<UUID, AddSubcategoryError> {
-        addCustomSubcategory(
-            categoryType: categoryType,
-            name: name,
-            iconName: iconName,
-            percentage: percentage,
-            minLimit: minLimit,
-            maxLimit: maxLimit,
-            priority: priority,
-            requiresMinimumAmount: requiresMinimumAmount
-        )
-    }
 
     func updateSubcategory(
         categoryType: ExpenseCategoryType,

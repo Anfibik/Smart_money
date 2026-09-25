@@ -21,6 +21,12 @@ PersistenceService, DashboardView и отдельный BudgetHistoryStorage у�
 
 ## 1. Недоступная форма ручного покрытия — удалить первой
 
+**Статус: реализовано 25.09.2026.** Удалены форма, две модели покрытия,
+две nil-заглушки и две неиспользуемые обёртки создания карточек с покрытием.
+Удалены недостижимые ошибки покрытия и categoryNotFound; текст invalidParameters
+больше не упоминает процент. Действующий ExpenseFundingPreview и команды
+расходов оставлены для следующих итераций. Описания ниже фиксируют исходный аудит.
+
 **Файлы:** `App/Views/Categories/Sheets/AddSubcategorySheetView.swift:150`,
 `App/Models/BudgetPresentationModels.swift:3`,
 `App/ViewModels/AppBudgetPresentationAdapter.swift:493` и `:593`.

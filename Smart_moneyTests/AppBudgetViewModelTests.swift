@@ -5,6 +5,37 @@ import XCTest
 final class AppBudgetViewModelTests: XCTestCase {
     private let period = BudgetPeriod(year: 2026, month: 9)
 
+    func testCustomCardCreationAndVisibilityDoNotRequireCoverage() throws {
+        let initial = makeTestBudgetState()
+        let store = BudgetTestStore(state: initial)
+        let model = AppBudgetViewModel(store: store)
+        let id = try model.addCustomSubcategory(categoryType: .wants, name: "Тест", iconName: "star",
+            percentage: 0, minLimit: 0, maxLimit: 0, priority: .low).get()
+        XCTAssertTrue(model.expenseCards(in: .wants, visible: true).contains { $0.id == id })
+        try model.setExpenseCardVisibility(false, cardID: id, in: .wants)
+        XCTAssertTrue(model.expenseCards(in: .wants, visible: false).contains { $0.id == id })
+        try model.setExpenseCardVisibility(true, cardID: id, in: .wants)
+        XCTAssertTrue(model.expenseCards(in: .wants, visible: true).contains { $0.id == id })
+        XCTAssertEqual(model.state?.domesticRemainingAmount, initial.domesticRemainingAmount)
+        XCTAssertEqual(model.state?.history, initial.history)
+        for category in [ExpenseCategoryType.essentials, .savings] {
+            let before = model.state
+            XCTAssertThrowsError(try model.addCustomSubcategory(categoryType: category, name: "Тест", iconName: "star",
+                percentage: 0, minLimit: 0, maxLimit: 0, priority: .low).get()) {
+                XCTAssertEqual($0 as? AddSubcategoryError, .categoryIsFixed)
+            }
+            XCTAssertEqual(model.state, before)
+        }
+        let before = model.state
+        XCTAssertThrowsError(try model.addCustomSubcategory(categoryType: .wants, name: "  ", iconName: "star",
+            percentage: 0, minLimit: 0, maxLimit: 0, priority: .low).get()) {
+            XCTAssertEqual($0 as? AddSubcategoryError, .invalidParameters)
+        }
+        XCTAssertEqual(model.state, before)
+        XCTAssertEqual(model.state, store.state)
+        XCTAssertEqual(AddSubcategoryError.invalidParameters.userMessage, "Проверьте название карточки.")
+    }
+
     func testActiveMonitorCrossesMidnightWithoutUserOperationAndSavesOnlyOnce() async throws {
         let store = MemoryStore()
         let model = AppBudgetViewModel(store: store)
