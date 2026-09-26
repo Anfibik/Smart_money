@@ -2,6 +2,17 @@ import XCTest
 @testable import Smart_money
 
 final class CardAmountIndicatorTests: XCTestCase {
+    func testExpenseCardColorsUseGreenZeroYellowSpendingAndOrangeWarning() {
+        XCTAssertEqual(AppTheme.cardAmountColor(status: .zero, behavior: .expenseTracker), AppTheme.positive)
+        XCTAssertEqual(AppTheme.cardAmountColor(status: .positive, behavior: .expenseTracker), AppTheme.yellow)
+        XCTAssertEqual(AppTheme.cardAmountColor(status: .warning, behavior: .expenseTracker), AppTheme.warning)
+    }
+
+    func testFinanceBalancesRemainGreenIncludingZero() {
+        XCTAssertEqual(AppTheme.cardAmountColor(status: .zero, behavior: .financeAccount), AppTheme.positive)
+        XCTAssertEqual(AppTheme.cardAmountColor(status: .positive, behavior: .financeAccount), AppTheme.positive)
+    }
+
     func testPresentationUsesFullBudgetDespiteOtherSpendingAndOverdraft() throws {
         var state = AppBudgetState(
             currencyCode: "UAH", period: BudgetPeriod(year: 2026, month: 9),

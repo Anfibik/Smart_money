@@ -57,11 +57,7 @@ struct SubcategoryCardView: View {
     }
 
     private var amountColor: Color {
-        switch amountStatus {
-        case .zero: return .white
-        case .positive: return AppTheme.positive
-        case .warning: return AppTheme.warning
-        }
+        AppTheme.cardAmountColor(status: amountStatus, behavior: subcategory.moneyBehavior)
     }
 
     private var compactAmountValue: Double {
