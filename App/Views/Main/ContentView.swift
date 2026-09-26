@@ -21,9 +21,6 @@ struct ContentView: View {
     @State private var dashboardMonthTransitionDirection = 1
 
     init() {
-        // Новая версия начинает работу с новым форматом состояния. Старые
-        // файлы удаляются один раз до первой загрузки нового хранилища.
-        _ = try? LegacyDataResetService().resetIfNeeded()
         _budgetViewModel = StateObject(wrappedValue: AppBudgetViewModel())
     }
 

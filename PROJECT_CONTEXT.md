@@ -137,8 +137,9 @@ README.md, smart_money.md и onboarding_A_v2.md могут описывать п
 Старые BudgetViewModel, BudgetAllocationEngine, PersistenceService,
 BudgetHistoryStorage, BudgetPersistedState и BudgetOperationDelta удалены.
 Удалены старые декодеры настроек/карточек и эвристика группировки старой истории.
-LegacyDataResetService оставлен только для однократного удаления старых файлов:
-он не читает и не переносит старые данные.
+LegacyDataResetService и его вызов при старте удалены: приложение рассчитано
+на чистую установку, старые файлы не читаются, не переносятся и не удаляются.
+Защита схемы, резервные копии и восстановление AppBudgetStateStore сохранены.
 
 BudgetSettings, ExpenseCategory, Subcategory и BudgetDistribution пока нужны
 онбордингу и интерфейсу как конфигурация/представление. Они не являются вторым

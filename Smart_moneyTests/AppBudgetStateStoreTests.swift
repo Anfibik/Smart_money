@@ -177,46 +177,25 @@ final class AppBudgetStateStoreTests: XCTestCase {
         XCTAssertEqual(store.loadWithRecovery().status, .missing)
     }
 
-    func testLegacyResetIsOneTimeAndDoesNotRemoveNewState() throws {
+    func testCleanInstallStartsEmptyAndReloadsSavedStateWithoutReset() throws {
         let directory = makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
-        try FileManager.default.createDirectory(
-            at: directory,
-            withIntermediateDirectories: true
-        )
-        let suiteName = "LegacyDataReset-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let store = AppBudgetStateStore(directoryURL: directory)
+        let initial = store.loadWithRecovery()
+        XCTAssertEqual(initial.status, .missing)
+        XCTAssertNil(initial.state)
 
-        defaults.set(Data("legacy".utf8), forKey: "budget_state_family_profile_v3")
-        defaults.set(Data("legacy-backup".utf8), forKey: "budget_state_family_profile_v3_backup")
-        defaults.set(true, forKey: "has_completed_start_onboarding_family_profile_v3")
-        let legacyHistory = directory.appendingPathComponent(
-            "budget_history_family_profile_v3.json"
-        )
-        let legacyHistoryBackup = directory.appendingPathComponent(
-            "budget_history_family_profile_v3.json.backup"
-        )
-        try Data("history".utf8).write(to: legacyHistory)
-        try Data("history-backup".utf8).write(to: legacyHistoryBackup)
+        let state = makeState(essentialsBalance: 42_000)
+        XCTAssertTrue(store.save(state))
+        let fileURL = directory.appendingPathComponent("app_budget_state.json")
+        let savedData = try Data(contentsOf: fileURL)
 
-        let newStore = Smart_money.AppBudgetStateStore(directoryURL: directory)
-        XCTAssertTrue(newStore.save(makeState(essentialsBalance: 42_000)))
-        let reset = Smart_money.LegacyDataResetService(
-            defaults: defaults,
-            directoryURL: directory
-        )
-
-        XCTAssertTrue(try reset.resetIfNeeded())
-        XCTAssertFalse(try reset.resetIfNeeded())
-        XCTAssertNil(defaults.object(forKey: "budget_state_family_profile_v3"))
-        XCTAssertNil(defaults.object(forKey: "budget_state_family_profile_v3_backup"))
-        XCTAssertFalse(defaults.bool(
-            forKey: "has_completed_start_onboarding_family_profile_v3"
-        ))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: legacyHistory.path))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: legacyHistoryBackup.path))
-        XCTAssertEqual(newStore.load()?.essentials.availableAmount, 42_000)
+        for _ in 0..<2 {
+            let reloaded = AppBudgetStateStore(directoryURL: directory).loadWithRecovery()
+            XCTAssertEqual(reloaded.status, .loaded)
+            XCTAssertEqual(reloaded.state, state)
+            XCTAssertEqual(try Data(contentsOf: fileURL), savedData)
+        }
     }
 
     func testUnfinishedDistributionCannotBePersistedAndSchemaHasNoFreeBalance() throws {
