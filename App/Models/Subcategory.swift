@@ -1,26 +1,5 @@
 import Foundation
 
-enum SubcategoryPriorityLevel: Int, Codable, CaseIterable, Hashable, Identifiable {
-    case low = 1
-    case medium = 2
-    case high = 3
-
-    var id: Int { rawValue }
-
-    var title: String {
-        switch self {
-        case .high: return "Высокий"
-        case .medium: return "Средний"
-        case .low: return "Низкий"
-        }
-    }
-}
-
-enum SubcategoryFundingMode: String, Codable, Hashable {
-    case automatic
-    case manualOnly
-}
-
 /// Валюта всего бюджета приложения. Отдельная валютная карточка использует
 /// свой более узкий список и не меняет базовую валюту.
 enum BaseCurrencyType: String, Codable, CaseIterable, Hashable, Identifiable {
@@ -118,17 +97,6 @@ enum SystemSubcategoryKey: String, Codable, CaseIterable, Hashable {
     case currency
     case goal
     case savings
-
-    /// Для этих базовых карточек минимальная сумма является обязательной
-    /// и не может быть отключена пользователем.
-    var requiresPermanentMinimumAmount: Bool {
-        switch self {
-        case .food, .emergencyFund:
-            return true
-        default:
-            return false
-        }
-    }
 
     var defaultName: String {
         switch self {
@@ -293,33 +261,13 @@ struct Subcategory: Identifiable, Codable, Hashable {
     var systemKey: SystemSubcategoryKey?
     var iconName: String
 
-    /// Процент от суммы родительской категории (0...100)
-    var percentage: Double
-
-    /// Минимальный процент для фиксированных подкатегорий (если есть)
-    var fixedMinimumPercentage: Double?
-
-    /// Минимальный лимит в деньгах (если есть)
-    var minLimit: Double?
-
-    /// Нужно ли требовать заполненную минимальную сумму при сохранении карточки.
-    /// Само финансовое значение `minLimit` работает одинаково и для обязательного,
-    /// и для необязательного минимума.
-    var requiresMinimumAmount: Bool
-
-    /// Максимальный лимит в деньгах (если есть)
-    var maxLimit: Double?
-
-    /// Приоритет для распределения (чем больше, тем выше приоритет)
-    var priority: Int
-
-    /// Ручные карточки не участвуют в автоматическом распределении гривневого бюджета.
-    var fundingMode: SubcategoryFundingMode
+    /// Только финансовые карточки имеют цель и правила пополнения.
+    var financeConfiguration: FinanceCardConfiguration?
 
     /// Определяет, как карточка взаимодействует с деньгами родительской категории.
     let moneyBehavior: CardMoneyBehavior
 
-    /// Валюта остатка ручной карточки. Для обычных карточек используется валюта бюджета.
+    /// Валюта информационной карточки. Для остальных используется валюта бюджета.
     var balanceCurrencyCode: String?
 
     /// Уже потрачено в этой подкатегории
@@ -333,13 +281,7 @@ struct Subcategory: Identifiable, Codable, Hashable {
         isVisible: Bool = true,
         systemKey: SystemSubcategoryKey? = nil,
         iconName: String = SubcategoryIconCatalog.fallbackSymbol,
-        percentage: Double,
-        fixedMinimumPercentage: Double? = nil,
-        minLimit: Double? = nil,
-        requiresMinimumAmount: Bool? = nil,
-        maxLimit: Double? = nil,
-        priority: Int = 1,
-        fundingMode: SubcategoryFundingMode = .automatic,
+        financeConfiguration: FinanceCardConfiguration? = nil,
         moneyBehavior: CardMoneyBehavior = .financeAccount,
         balanceCurrencyCode: String? = nil,
         spentAmount: Double = 0
@@ -362,36 +304,13 @@ struct Subcategory: Identifiable, Codable, Hashable {
             self.iconName = normalizedIcon
         }
         let isCurrencyCard = resolvedSystemKey == .currency
-        self.percentage = isCurrencyCard ? 0 : percentage
-        self.fixedMinimumPercentage = isCurrencyCard ? nil : fixedMinimumPercentage
-        self.minLimit = isCurrencyCard ? nil : minLimit
-        self.requiresMinimumAmount = !isCurrencyCard && (
-            resolvedSystemKey?.requiresPermanentMinimumAmount == true
-                || (requiresMinimumAmount ?? false)
-        )
-        self.maxLimit = isCurrencyCard ? nil : maxLimit
-        self.priority = priority
-        self.fundingMode = isCurrencyCard ? .manualOnly : fundingMode
+        self.financeConfiguration = moneyBehavior == .expenseTracker && !isCurrencyCard
+            ? nil : (financeConfiguration ?? resolvedSystemKey.flatMap { SystemCardCatalog.standard.definition(for: $0).financeConfiguration })
         self.moneyBehavior = isCurrencyCard ? .financeAccount : moneyBehavior
         self.balanceCurrencyCode = isCurrencyCard
             ? (balanceCurrencyCode ?? ForeignCurrencyType.usd.rawValue)
             : balanceCurrencyCode
         self.spentAmount = spentAmount
-        normalizeBudgetParameters()
-    }
-
-    /// У карточек учёта нет собственного бюджета.
-    mutating func normalizeBudgetParameters() {
-        guard moneyBehavior == .expenseTracker else { return }
-        percentage = 0
-        fixedMinimumPercentage = nil
-        maxLimit = nil
-        minLimit = nil
-        requiresMinimumAmount = false
-    }
-
-    var participatesInAutomaticAllocation: Bool {
-        fundingMode == .automatic
     }
 
     private static func defaultRequiredState(

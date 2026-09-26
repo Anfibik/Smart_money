@@ -8,7 +8,7 @@ final class HistoryPresentationTests: XCTestCase {
         let id = UUID()
         let edit = EditSubcategoryTarget(subcategoryID: id, categoryType: .essentials,
             categoryTitle: "Основные", subcategoryName: "Питание", isSystem: true,
-            isRequired: true, minimumRequirementIsLocked: false, fundingMode: .automatic,
+            isRequired: true,
             budgetBehavior: .sharedPool, moneyBehavior: .expenseTracker, currencyCode: "UAH")
         let target = ExpenseTarget(categoryType: .essentials, subcategoryID: id,
             subcategoryName: "Питание", currencyCode: "UAH", budgetBehavior: .sharedPool,

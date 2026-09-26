@@ -1,16 +1,24 @@
 import Foundation
 
+/// Конфигурация финансового инструмента для онбординга, не отдельный баланс.
+/// targetAmount — рекомендация для подушки и обязательная цель для карточки цели.
+struct FinanceCardConfiguration: Codable, Hashable {
+    var targetAmount: Double?
+    var fundingRule: FinanceFundingRule
+
+    init(targetAmount: Double? = nil, fundingRule: FinanceFundingRule = FinanceFundingRule()) {
+        self.targetAmount = targetAmount
+        self.fundingRule = fundingRule
+    }
+}
+
 struct RecommendedCardTemplate: Codable, Hashable, Identifiable {
     let systemKey: SystemSubcategoryKey
     let categoryType: ExpenseCategoryType
     let name: String
     let iconName: String
     let description: String
-    let percentage: Double
-    let minLimit: Double?
-    let maxLimit: Double?
-    let priority: Int
-    let fundingMode: SubcategoryFundingMode
+    let financeConfiguration: FinanceCardConfiguration?
     let moneyBehavior: CardMoneyBehavior
     let balanceCurrencyCode: String?
 
@@ -22,11 +30,7 @@ struct RecommendedCardTemplate: Codable, Hashable, Identifiable {
         name: String,
         iconName: String,
         description: String,
-        percentage: Double,
-        minLimit: Double?,
-        maxLimit: Double?,
-        priority: Int,
-        fundingMode: SubcategoryFundingMode,
+        financeConfiguration: FinanceCardConfiguration? = nil,
         moneyBehavior: CardMoneyBehavior = .financeAccount,
         balanceCurrencyCode: String?
     ) {
@@ -35,11 +39,7 @@ struct RecommendedCardTemplate: Codable, Hashable, Identifiable {
         self.name = name
         self.iconName = iconName
         self.description = description
-        self.percentage = moneyBehavior == .expenseTracker ? 0 : percentage
-        self.minLimit = moneyBehavior == .expenseTracker ? nil : minLimit
-        self.maxLimit = moneyBehavior == .expenseTracker ? nil : maxLimit
-        self.priority = priority
-        self.fundingMode = fundingMode
+        self.financeConfiguration = moneyBehavior == .expenseTracker ? nil : financeConfiguration
         self.moneyBehavior = moneyBehavior
         self.balanceCurrencyCode = balanceCurrencyCode
     }
@@ -51,11 +51,7 @@ struct RecommendedCardTemplate: Codable, Hashable, Identifiable {
             isRequired: false,
             systemKey: systemKey,
             iconName: iconName,
-            percentage: percentage,
-            minLimit: minLimit,
-            maxLimit: maxLimit,
-            priority: priority,
-            fundingMode: fundingMode,
+            financeConfiguration: financeConfiguration,
             moneyBehavior: moneyBehavior,
             balanceCurrencyCode: balanceCurrencyCode
         )
@@ -69,11 +65,7 @@ struct RecommendedCardTemplate: Codable, Hashable, Identifiable {
                 name: $0.name,
                 iconName: $0.iconName,
                 description: $0.description,
-                percentage: $0.defaultPercentage,
-                minLimit: $0.defaultMinLimit > 0 ? $0.defaultMinLimit : nil,
-                maxLimit: nil,
-                priority: $0.defaultPriority.rawValue,
-                fundingMode: $0.fundingMode,
+                financeConfiguration: $0.financeConfiguration,
                 moneyBehavior: $0.categoryType.defaultCardMoneyBehavior(
                     systemKey: $0.systemKey
                 ),
@@ -158,9 +150,7 @@ struct BudgetSettings: Codable, Hashable {
             isVisible: isVisible,
             systemKey: systemKey,
             iconName: iconName ?? definition.iconName,
-            percentage: definition.defaultPercentage,
-            minLimit: definition.defaultMinLimit > 0 ? definition.defaultMinLimit : nil,
-            priority: definition.defaultPriority.rawValue,
+            financeConfiguration: definition.financeConfiguration,
             moneyBehavior: definition.categoryType.defaultCardMoneyBehavior(
                 systemKey: systemKey
             )

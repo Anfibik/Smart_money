@@ -77,7 +77,7 @@ struct SubcategoryCardView: View {
 
     private var isCompletedGoal: Bool {
         guard subcategory.systemKey == .goal,
-              let target = subcategory.maxLimit,
+              let target = subcategory.targetAmount,
               target > 0 else { return false }
         return subcategory.remainingAmount + 0.001 >= target
     }

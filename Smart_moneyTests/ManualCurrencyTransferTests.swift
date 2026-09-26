@@ -24,8 +24,6 @@ final class ManualCurrencyTransferTests: XCTestCase {
             name: "Валюта",
             isSystem: true,
             systemKey: .currency,
-            percentage: 0,
-            fundingMode: .manualOnly,
             balanceCurrencyCode: Smart_money.ForeignCurrencyType.usd.rawValue
         )
         let viewModel = makeViewModel(
@@ -73,16 +71,13 @@ final class ManualCurrencyTransferTests: XCTestCase {
             name: "Цель",
             isSystem: true,
             systemKey: .goal,
-            percentage: 100,
-            priority: Smart_money.SubcategoryPriorityLevel.medium.rawValue
+            financeConfiguration: FinanceCardConfiguration(fundingRule: FinanceFundingRule(weight: 100))
         )
         let currencyCard = Smart_money.Subcategory(
             id: currencyCardID,
             name: "Валюта",
             isSystem: true,
             systemKey: .currency,
-            percentage: 0,
-            fundingMode: .manualOnly,
             balanceCurrencyCode: Smart_money.ForeignCurrencyType.usd.rawValue
         )
         let viewModel = makeViewModel(

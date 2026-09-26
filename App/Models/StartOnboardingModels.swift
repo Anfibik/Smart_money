@@ -235,11 +235,7 @@ struct StartSystemCardDescriptor: Identifiable, Hashable {
     let name: String
     let iconName: String
     let note: String?
-    let basePercentage: Double
-    let minLimit: Double
-    let maxLimit: Double?
-    let priority: SubcategoryPriorityLevel
-    let fundingMode: SubcategoryFundingMode
+    let financeConfiguration: FinanceCardConfiguration?
     let moneyBehavior: CardMoneyBehavior
     let balanceCurrencyCode: String?
     let isRecommended: Bool

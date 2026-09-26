@@ -27,20 +27,18 @@ struct OnboardingBudgetStateFactory {
             finance: FinanceBudgetState(
                 allocationPercentage: finance.percentage,
                 accounts: try finance.subcategories.map { card in
-                    FinanceAccountState(
+                    guard let configuration = card.financeConfiguration else {
+                        throw OnboardingBudgetStateError.inconsistentPreview
+                    }
+                    return FinanceAccountState(
                         id: card.id,
                         kind: try financeKind(card.systemKey),
                         name: card.name,
                         iconName: card.iconName,
                         isVisible: card.isVisible,
-                        targetAmount: card.maxLimit,
+                        targetAmount: configuration.targetAmount,
                         currencyCode: card.balanceCurrencyCode,
-                        fundingRule: FinanceFundingRule(
-                            weight: card.percentage,
-                            minimumBalance: card.minLimit ?? 0,
-                            priority: FinanceFundingPriority(rawValue: card.priority) ?? .low,
-                            isAutomatic: card.fundingMode == .automatic
-                        )
+                        fundingRule: configuration.fundingRule
                     )
                 }
             )
@@ -64,7 +62,6 @@ struct OnboardingBudgetStateFactory {
             guard let allocation = allocations.first(where: { $0.type == category.type }),
                   allocation.id == category.id,
                   allocation.percentage == category.percentage,
-                  allocation.reservedAmount == 0,
                   allocation.subcategoryAllocations.map(\.id) == category.subcategories.map(\.id),
                   allocation.remainingAmount.isFinite, allocation.remainingAmount >= 0,
                   allocation.subcategoryAllocations.allSatisfy({

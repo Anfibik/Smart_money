@@ -83,8 +83,4 @@ struct ExpenseCategory: Identifiable, Codable, Hashable {
         self.housingPlannedAmount = max(0, housingPlannedAmount)
         self.subcategories = subcategories
     }
-
-    var subcategoriesTotalPercentage: Double {
-        subcategories.reduce(0) { $0 + $1.percentage }
-    }
 }

@@ -147,13 +147,11 @@ final class CurrentBudgetModelIntegrationTests: XCTestCase {
 
         XCTAssertEqual(essentials.allocatedAmount, 55_000, accuracy: 0.0001)
         XCTAssertEqual(essentials.availableAmount, 55_000, accuracy: 0.0001)
-        XCTAssertEqual(essentials.reservedAmount, 0, accuracy: 0.0001)
         XCTAssertEqual(essentials.remainingAmount, 55_000, accuracy: 0.0001)
         XCTAssertEqual(housing.allocatedAmount, 0, accuracy: 0.0001)
         XCTAssertEqual(housing.remainingAmount, 0, accuracy: 0.0001)
         XCTAssertEqual(food.allocatedAmount, 0, accuracy: 0.0001)
         XCTAssertEqual(wants.availableAmount, 20_000, accuracy: 0.0001)
-        XCTAssertEqual(wants.reservedAmount, 0, accuracy: 0.0001)
     }
 
     func testCategoryPoolExpenseMovesMoneyFromCategoryToSelectedCard() throws {
@@ -171,7 +169,6 @@ final class CurrentBudgetModelIntegrationTests: XCTestCase {
             essentials.subcategoryAllocations.first(where: { $0.id == foodID })
         )
         XCTAssertEqual(essentials.availableAmount, 50_000, accuracy: 0.0001)
-        XCTAssertEqual(essentials.reservedAmount, 0, accuracy: 0.0001)
         XCTAssertEqual(essentials.spentAmount, 5_000, accuracy: 0.0001)
         XCTAssertEqual(essentials.remainingAmount, 50_000, accuracy: 0.0001)
         XCTAssertEqual(food.allocatedAmount, 5_000, accuracy: 0.0001)
@@ -205,7 +202,6 @@ final class CurrentBudgetModelIntegrationTests: XCTestCase {
             essentials.subcategoryAllocations.first(where: { $0.id == housingID })
         )
         XCTAssertEqual(essentials.availableAmount, 33_000, accuracy: 0.0001)
-        XCTAssertEqual(essentials.reservedAmount, 0, accuracy: 0.0001)
         XCTAssertEqual(essentials.spentAmount, 22_000, accuracy: 0.0001)
         XCTAssertEqual(housing.allocatedAmount, 22_000, accuracy: 0.0001)
         XCTAssertEqual(housing.spentAmount, 22_000, accuracy: 0.0001)
@@ -224,7 +220,6 @@ final class CurrentBudgetModelIntegrationTests: XCTestCase {
 
         let essentials = try category(.essentials, in: viewModel)
         XCTAssertEqual(essentials.availableAmount, -1, accuracy: 0.0001)
-        XCTAssertEqual(essentials.reservedAmount, 0, accuracy: 0.0001)
         XCTAssertEqual(viewModel.historyEvents.count, 2)
     }
 
@@ -245,7 +240,6 @@ final class CurrentBudgetModelIntegrationTests: XCTestCase {
             essentials.subcategoryAllocations.first(where: { $0.id == foodID })
         )
         XCTAssertEqual(essentials.availableAmount, 55_000, accuracy: 0.0001)
-        XCTAssertEqual(essentials.reservedAmount, 0, accuracy: 0.0001)
         XCTAssertEqual(essentials.spentAmount, 0, accuracy: 0.0001)
         XCTAssertEqual(food.allocatedAmount, 0, accuracy: 0.0001)
         XCTAssertEqual(food.spentAmount, 0, accuracy: 0.0001)
@@ -268,7 +262,6 @@ final class CurrentBudgetModelIntegrationTests: XCTestCase {
             essentials.subcategoryAllocations.first(where: { $0.id == housingID })
         )
         XCTAssertEqual(essentials.availableAmount, 105_000, accuracy: 0.0001)
-        XCTAssertEqual(essentials.reservedAmount, 0, accuracy: 0.0001)
         XCTAssertEqual(housing.remainingAmount, 0, accuracy: 0.0001)
     }
 
@@ -290,7 +283,6 @@ final class CurrentBudgetModelIntegrationTests: XCTestCase {
             restoredEssentials.subcategoryAllocations.first(where: { $0.id == foodID })
         )
         XCTAssertEqual(restoredEssentials.availableAmount, 50_000, accuracy: 0.0001)
-        XCTAssertEqual(restoredEssentials.reservedAmount, 0, accuracy: 0.0001)
         XCTAssertEqual(restoredFood.spentAmount, 5_000, accuracy: 0.0001)
     }
 
@@ -312,11 +304,6 @@ final class CurrentBudgetModelIntegrationTests: XCTestCase {
             initialEssentials.availableAmount,
             accuracy: 0.0001
         )
-        XCTAssertEqual(
-            updatedEssentials.reservedAmount,
-            initialEssentials.reservedAmount,
-            accuracy: 0.0001
-        )
     }
 
     func testPoolCardsAndRecommendationsHaveNoAllocationParameters() throws {
@@ -328,21 +315,13 @@ final class CurrentBudgetModelIntegrationTests: XCTestCase {
             from: JSONEncoder().encode(preview.configuration.settings)
         )
         for card in settings.categories.flatMap(\.subcategories) where card.moneyBehavior == .expenseTracker {
-            XCTAssertEqual(card.percentage, 0)
-            XCTAssertNil(card.fixedMinimumPercentage)
-            XCTAssertNil(card.minLimit)
-            XCTAssertNil(card.maxLimit)
-            XCTAssertFalse(card.requiresMinimumAmount)
+            XCTAssertNil(card.financeConfiguration)
         }
         for card in builder.onboardingCardDescriptors(for: input) where card.moneyBehavior == .expenseTracker {
-            XCTAssertEqual(card.basePercentage, 0)
-            XCTAssertEqual(card.minLimit, 0)
-            XCTAssertNil(card.maxLimit)
+            XCTAssertNil(card.financeConfiguration)
         }
         for card in settings.recommendationTemplates where card.moneyBehavior == .expenseTracker {
-            XCTAssertEqual(card.percentage, 0)
-            XCTAssertNil(card.minLimit)
-            XCTAssertNil(card.maxLimit)
+            XCTAssertNil(card.financeConfiguration)
         }
         XCTAssertEqual(preview.configuration.emergencyTarget, 306_000)
     }
@@ -358,9 +337,7 @@ final class CurrentBudgetModelIntegrationTests: XCTestCase {
                 icon: "gift.fill")
             let card = try XCTUnwrap(viewModel.settings.categories.flatMap(\.subcategories).first { $0.id == id })
             XCTAssertEqual(card.name, "Новая \(index)")
-            XCTAssertEqual(card.percentage, 0)
-            XCTAssertNil(card.minLimit)
-            XCTAssertNil(card.maxLimit)
+            XCTAssertNil(card.financeConfiguration)
         }
         XCTAssertEqual(try category(.wants, in: viewModel).availableAmount, before.availableAmount)
     }
@@ -386,7 +363,7 @@ final class CurrentBudgetModelIntegrationTests: XCTestCase {
         let before = builder.buildPreview(input: input, finalizesBudget: false)
         let cushionBefore = try XCTUnwrap(before.distribution.categoryAllocations
             .flatMap(\.subcategoryAllocations).first { $0.systemKey == .emergencyFund })
-        XCTAssertEqual(cushionBefore.deficitAmount, 503_600)
+        XCTAssertEqual((cushionBefore.targetAmount ?? 0) - cushionBefore.remainingAmount, 503_600)
         let preview = builder.buildPreview(
             input: input,
             finalizesBudget: true
@@ -495,13 +472,12 @@ final class CurrentBudgetModelIntegrationTests: XCTestCase {
             "Мобильная связь, домашний интернет и необходимые цифровые сервисы"
         )
         XCTAssertEqual(housing.moneyBehavior, .expenseTracker)
-        XCTAssertNil(housing.minLimit)
+        XCTAssertNil(housing.financeConfiguration)
         XCTAssertEqual(essentials.housingPlannedAmount, 20_000)
         let household = try XCTUnwrap(essentials.subcategories.first { $0.systemKey == .household })
         XCTAssertEqual(household.name, "Бытовые расходы")
         XCTAssertEqual(household.moneyBehavior, .expenseTracker)
-        XCTAssertNil(household.minLimit)
-        XCTAssertEqual(household.percentage, 0)
+        XCTAssertNil(household.financeConfiguration)
         let viewModel = makeViewModel()
         try! viewModel.completeOnboarding(preview, for: BudgetPeriod(date: Date()))
         let initialHousing = try XCTUnwrap(
@@ -509,11 +485,9 @@ final class CurrentBudgetModelIntegrationTests: XCTestCase {
         )
         XCTAssertEqual(initialHousing.allocatedAmount, 0)
         XCTAssertEqual(initialHousing.spentAmount, 0)
-        XCTAssertEqual(try category(.essentials, in: viewModel).reservedAmount, 0)
         XCTAssertNoThrow(try viewModel.registerExpense(
             category: .essentials, cardID: household.id, amount: 500, for: BudgetPeriod(date: Date())))
         XCTAssertEqual(try category(.essentials, in: viewModel).availableAmount, 54_500)
-        XCTAssertEqual(try category(.essentials, in: viewModel).reservedAmount, 0)
 
         XCTAssertNoThrow(try viewModel.registerExpense(
             category: .essentials, cardID: housing.id, amount: 7_500, for: BudgetPeriod(date: Date())))
@@ -521,7 +495,6 @@ final class CurrentBudgetModelIntegrationTests: XCTestCase {
         let housingAfterExpense = try XCTUnwrap(
             afterHousingExpense.subcategoryAllocations.first { $0.id == housing.id }
         )
-        XCTAssertEqual(afterHousingExpense.reservedAmount, 0)
         XCTAssertEqual(afterHousingExpense.availableAmount, 47_000)
         XCTAssertEqual(housingAfterExpense.allocatedAmount, 7_500)
         XCTAssertEqual(housingAfterExpense.spentAmount, 7_500)
@@ -534,7 +507,6 @@ final class CurrentBudgetModelIntegrationTests: XCTestCase {
         let housingAfterRevert = try XCTUnwrap(
             afterRevert.subcategoryAllocations.first { $0.id == housing.id }
         )
-        XCTAssertEqual(afterRevert.reservedAmount, 0)
         XCTAssertEqual(housingAfterRevert.allocatedAmount, 0)
         XCTAssertEqual(housingAfterRevert.spentAmount, 0)
         XCTAssertNoThrow(try viewModel.registerExpense(

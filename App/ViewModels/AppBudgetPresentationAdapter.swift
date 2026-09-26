@@ -145,8 +145,6 @@ enum AppBudgetPresentationAdapter {
             isVisible: card.isVisible,
             systemKey: systemKey(card.kind),
             iconName: card.iconName,
-            percentage: 0,
-            priority: SubcategoryPriorityLevel.low.rawValue,
             moneyBehavior: .expenseTracker,
             spentAmount: card.periodSpentAmount
         )
@@ -161,13 +159,8 @@ enum AppBudgetPresentationAdapter {
             isVisible: account.isVisible,
             systemKey: systemKey(account.kind),
             iconName: account.iconName,
-            percentage: account.fundingRule.weight,
-            minLimit: account.fundingRule.minimumBalance > 0
-                ? account.fundingRule.minimumBalance
-                : nil,
-            maxLimit: account.targetAmount,
-            priority: legacyPriority(account.fundingRule.priority).rawValue,
-            fundingMode: account.participatesInIncomeDistribution ? .automatic : .manualOnly,
+            financeConfiguration: FinanceCardConfiguration(
+                targetAmount: account.targetAmount, fundingRule: account.fundingRule),
             moneyBehavior: .financeAccount,
             balanceCurrencyCode: account.currencyCode
         )
@@ -186,25 +179,13 @@ enum AppBudgetPresentationAdapter {
                 isVisible: card.isVisible,
                 systemKey: systemKey(card.kind),
                 iconName: card.iconName,
-                basePercentage: 0,
-                fixedMinimumPercentage: nil,
-                minLimit: nil,
-                requiresMinimumAmount: false,
-                maxLimit: nil,
-                priority: SubcategoryPriorityLevel.low.rawValue,
-                fundingMode: .automatic,
+                targetAmount: nil,
                 moneyBehavior: .expenseTracker,
                 balanceCurrencyCode: nil,
-                percentage: 0,
                 allocatedAmount: money(card.periodSpentAmount),
                 spentAmount: money(card.periodSpentAmount),
                 remainingAmount: 0,
-                deficitAmount: 0,
-                monthlyIncomeAmount: 0,
-                monthlyIncomeDistributionAmount: 0,
-                monthlyOtherIncomingAmount: 0,
-                monthlyExpenseAmount: money(card.periodSpentAmount),
-                monthlyOtherOutgoingAmount: 0
+                monthlyExpenseAmount: money(card.periodSpentAmount)
             )
         }
         return CategoryAllocation(
@@ -212,18 +193,14 @@ enum AppBudgetPresentationAdapter {
             type: type,
             percentage: category.allocationPercentage,
             budgetBehavior: .sharedPool,
-            reserveSystemKey: nil,
             allocatedAmount: money(category.periodTrackedAmount),
             availableAmount: signedMoney(category.availableAmount),
-            reservedAmount: 0,
             spentAmount: money(category.periodSpentAmount),
             remainingAmount: signedMoney(category.remainingAmount),
             monthlyOpeningAmount: signedMoney(category.periodOpeningAmount),
             monthlyIncomeAmount: money(category.periodIncomeAmount),
             monthlyExpenseAmount: money(category.periodSpentAmount),
-            monthlyOtherOutgoingAmount: 0,
             subcategoryAllocations: cards,
-            deficitAmount: 0,
             housingPlannedAmount: category.housingPlannedAmount
         )
     }
@@ -244,27 +221,13 @@ enum AppBudgetPresentationAdapter {
                 isVisible: account.isVisible,
                 systemKey: systemKey(account.kind),
                 iconName: account.iconName,
-                basePercentage: account.fundingRule.weight,
-                fixedMinimumPercentage: nil,
-                minLimit: account.fundingRule.minimumBalance > 0
-                    ? account.fundingRule.minimumBalance
-                    : nil,
-                requiresMinimumAmount: false,
-                maxLimit: account.targetAmount,
-                priority: legacyPriority(account.fundingRule.priority).rawValue,
-                fundingMode: account.participatesInIncomeDistribution ? .automatic : .manualOnly,
+                targetAmount: account.targetAmount,
                 moneyBehavior: .financeAccount,
                 balanceCurrencyCode: account.currencyCode,
-                percentage: account.fundingRule.weight,
                 allocatedAmount: money(account.balanceAmount + expense),
                 spentAmount: money(expense),
                 remainingAmount: money(account.balanceAmount),
-                deficitAmount: money(max(0, account.fundingRule.minimumBalance - account.balanceAmount)),
-                monthlyIncomeAmount: 0,
-                monthlyIncomeDistributionAmount: 0,
-                monthlyOtherIncomingAmount: 0,
-                monthlyExpenseAmount: money(expense),
-                monthlyOtherOutgoingAmount: 0
+                monthlyExpenseAmount: money(expense)
             )
         }
         let expense = expensesByAccount.values.reduce(0, +)
@@ -274,18 +237,14 @@ enum AppBudgetPresentationAdapter {
             type: .savings,
             percentage: finance.allocationPercentage,
             budgetBehavior: .allocatedToCards,
-            reserveSystemKey: nil,
             allocatedAmount: money(remaining + expense),
             availableAmount: money(remaining),
-            reservedAmount: 0,
             spentAmount: money(expense),
             remainingAmount: money(remaining),
             monthlyOpeningAmount: 0,
             monthlyIncomeAmount: financeIncome(in: state),
             monthlyExpenseAmount: money(expense),
-            monthlyOtherOutgoingAmount: 0,
-            subcategoryAllocations: cards,
-            deficitAmount: money(cards.reduce(0) { $0 + $1.deficitAmount })
+            subcategoryAllocations: cards
         )
     }
 
@@ -376,16 +335,6 @@ enum AppBudgetPresentationAdapter {
         case .essentials: return .essentials
         case .wants: return .wants
         case .finance: return .savings
-        }
-    }
-
-    private static func legacyPriority(
-        _ priority: FinanceFundingPriority
-    ) -> SubcategoryPriorityLevel {
-        switch priority {
-        case .low: return .low
-        case .medium: return .medium
-        case .high: return .high
         }
     }
 

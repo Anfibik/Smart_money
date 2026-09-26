@@ -39,15 +39,13 @@ final class CurrentBudgetModelContractTests: XCTestCase {
                     Smart_money.CategoryBudgetBehavior.sharedPool
                 )
                 XCTAssertEqual(
-                    allocation.availableAmount + allocation.reservedAmount,
+                    allocation.availableAmount,
                     allocation.remainingAmount,
                     accuracy: 0.0001
                 )
                 XCTAssertTrue(allocation.subcategoryAllocations.allSatisfy {
                     $0.moneyBehavior == Smart_money.CardMoneyBehavior.expenseTracker
-                        && $0.basePercentage == 0
-                        && $0.minLimit == nil
-                        && $0.maxLimit == nil
+                        && $0.targetAmount == nil
                         && $0.allocatedAmount == 0
                 })
             }
@@ -100,9 +98,6 @@ final class CurrentBudgetModelContractTests: XCTestCase {
             Set(incomeEvent.incomeCategoryAllocations.map(\.categoryType)),
             Set([.essentials, .wants, .savings])
         )
-
-        let essentials = try category(.essentials, in: viewModel)
-        XCTAssertEqual(essentials.reservedAmount, 0, accuracy: 0.0001)
 
         let totalRemaining = viewModel.distribution.categoryAllocations.reduce(0) {
             $0 + $1.remainingAmount

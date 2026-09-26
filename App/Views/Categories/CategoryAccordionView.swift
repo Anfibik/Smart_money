@@ -188,8 +188,7 @@ struct CategoryAccordionView: View {
         return EditSubcategoryTarget(subcategoryID: subcategory.id, categoryType: type,
             categoryTitle: type.title, subcategoryName: subcategory.name,
             isSystem: subcategory.isSystem, isRequired: subcategory.isRequired,
-            hasCurrentMonthExpenses: hasExpenses, minimumRequirementIsLocked: false,
-            fundingMode: subcategory.fundingMode, budgetBehavior: .sharedPool,
+            hasCurrentMonthExpenses: hasExpenses, budgetBehavior: .sharedPool,
             moneyBehavior: .expenseTracker, currencyCode: currencyCode)
     }
 
@@ -208,10 +207,6 @@ struct ExpenseTarget: Identifiable {
     let moneyBehavior: CardMoneyBehavior
     let systemKey: SystemSubcategoryKey?
     let editTarget: EditSubcategoryTarget
-
-    var isManualOnly: Bool {
-        editTarget.isManualOnly
-    }
 
     var usesSharedCategoryBudget: Bool {
         budgetBehavior == .sharedPool
@@ -244,15 +239,9 @@ struct EditSubcategoryTarget: Identifiable {
     let isSystem: Bool
     let isRequired: Bool
     var hasCurrentMonthExpenses = false
-    let minimumRequirementIsLocked: Bool
-    let fundingMode: SubcategoryFundingMode
     let budgetBehavior: CategoryBudgetBehavior
     let moneyBehavior: CardMoneyBehavior
     let currencyCode: String
-
-    var isManualOnly: Bool {
-        fundingMode == .manualOnly
-    }
 
     var isSharedExpenseTracker: Bool {
         budgetBehavior == .sharedPool && moneyBehavior == .expenseTracker

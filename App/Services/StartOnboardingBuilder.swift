@@ -37,7 +37,7 @@ struct StartOnboardingBuilder {
         guard input.hasValidAmounts else { return failedPreview(input: input, message: BudgetInputLimit.message) }
         let input = input.roundedForInitialFormation()
         let categoryBudgets = buildCategoryBudgets(for: input)
-        let settings = buildSettings(for: input, categoryBudgets: categoryBudgets)
+        let settings = buildSettings(for: input)
         let period = BudgetPeriod(date: Date())
 
         // Каталог формируется тем же способом, что и при подтверждении.
@@ -112,8 +112,7 @@ struct StartOnboardingBuilder {
     }
 
     private func buildSettings(
-        for input: StartOnboardingInput,
-        categoryBudgets: [StartCategoryBudget]
+        for input: StartOnboardingInput
     ) -> BudgetSettings {
         let descriptors = makeOnboardingCardDescriptors(for: input)
         let activeDescriptorsByCategory = Dictionary(
@@ -121,7 +120,7 @@ struct StartOnboardingBuilder {
             by: \.categoryType
         )
 
-        var categories = ExpenseCategoryType.allCases.map { categoryType in
+        let categories = ExpenseCategoryType.allCases.map { categoryType in
             ExpenseCategory(
                 type: categoryType,
                 percentage: input.strategy.categoryPercentages[categoryType, default: 0],
@@ -129,16 +128,6 @@ struct StartOnboardingBuilder {
                 housingPlannedAmount: categoryType == .essentials ? input.housingCost : 0,
                 subcategories: activeDescriptorsByCategory[categoryType, default: []].map(subcategory(from:))
             )
-        }
-
-        categories = categories.map { category in
-            var copy = category
-            copy.subcategories = copy.subcategories.map { subcategory in
-                var editable = subcategory
-                editable.iconName = SubcategoryIconCatalog.normalized(editable.iconName)
-                return editable
-            }
-            return copy
         }
 
         let recommendationTemplates = descriptors
@@ -151,11 +140,7 @@ struct StartOnboardingBuilder {
                     iconName: descriptor.iconName,
                     description: descriptor.note
                         ?? cardCatalog.description(for: descriptor.systemKey),
-                    percentage: descriptor.basePercentage,
-                    minLimit: descriptor.minLimit > 0 ? descriptor.minLimit : nil,
-                    maxLimit: descriptor.maxLimit,
-                    priority: descriptor.priority.rawValue,
-                    fundingMode: descriptor.fundingMode,
+                    financeConfiguration: descriptor.financeConfiguration,
                     moneyBehavior: descriptor.moneyBehavior,
                     balanceCurrencyCode: descriptor.balanceCurrencyCode
                 )
@@ -177,20 +162,16 @@ struct StartOnboardingBuilder {
             hasCar: input.hasCar
         )
 
-        let housingMin = roundToWholeHryvnia(input.housingCost)
         let emergencyTarget = emergencyFundTarget(for: input)
 
         var cards: [StartSystemCardDescriptor] = [
             activeDescriptor(
                 systemKey: .housing,
                 note: "Аренда, налоги, коммунальные.",
-                minLimit: housingMin,
-                priority: input.housingType == .rented ? .high : .medium,
                 context: presentationContext
             ),
             activeDescriptor(
                 systemKey: .food,
-                priority: input.housingType == .rented ? .medium : .high,
                 context: presentationContext
             ),
             activeDescriptor(
@@ -208,9 +189,7 @@ struct StartOnboardingBuilder {
             ),
             activeDescriptor(
                 systemKey: .emergencyFund,
-                minLimit: emergencyTarget,
-                maxLimit: emergencyTarget,
-                priority: .high,
+                targetAmount: emergencyTarget,
                 context: presentationContext
             )
         ]
@@ -247,7 +226,7 @@ struct StartOnboardingBuilder {
             activeDescriptor(
                 systemKey: .goal,
                 name: goal.name,
-                maxLimit: goal.targetAmount,
+                targetAmount: goal.targetAmount,
                 accountID: goal.id,
                 context: presentationContext
             )
@@ -333,58 +312,20 @@ struct StartOnboardingBuilder {
         return emergencyTarget
     }
 
-    private func systemSubcategory(
-        id: UUID = UUID(),
-        systemKey: SystemSubcategoryKey,
-        name: String? = nil,
-        percentage: Double,
-        minLimit: Double,
-        maxLimit: Double? = nil,
-        iconName: String? = nil,
-        priority: SubcategoryPriorityLevel,
-        fundingMode: SubcategoryFundingMode = .automatic,
-        moneyBehavior: CardMoneyBehavior,
-        balanceCurrencyCode: String? = nil,
-        isRequired: Bool = true,
-        isVisible: Bool = true
-    ) -> Subcategory {
-        Subcategory(
-            id: id,
-            name: name ?? (systemKey == .housing ? "Проживание" : systemKey.defaultName),
-            isSystem: true,
-            isRequired: isRequired,
-            isVisible: isVisible,
-            systemKey: systemKey,
-            iconName: iconName ?? cardCatalog.definition(for: systemKey).iconName,
-            percentage: percentage,
-            fixedMinimumPercentage: nil,
-            minLimit: minLimit > 0 ? minLimit : nil,
-            maxLimit: maxLimit.map { max(0, $0) },
-            priority: priority.rawValue,
-            fundingMode: fundingMode,
-            moneyBehavior: moneyBehavior,
-            balanceCurrencyCode: balanceCurrencyCode,
-            spentAmount: 0
-        )
-    }
-
     private func subcategory(from descriptor: StartSystemCardDescriptor) -> Subcategory {
-        systemSubcategory(
+        Subcategory(
             id: descriptor.accountID ?? UUID(),
-            systemKey: descriptor.systemKey,
             name: descriptor.name,
-            percentage: descriptor.basePercentage,
-            minLimit: descriptor.minLimit,
-            maxLimit: descriptor.maxLimit,
-            iconName: descriptor.iconName,
-            priority: descriptor.priority,
-            fundingMode: descriptor.fundingMode,
-            moneyBehavior: descriptor.moneyBehavior,
-            balanceCurrencyCode: descriptor.balanceCurrencyCode,
+            isSystem: true,
             isRequired: descriptor.categoryType == .essentials
                 ? descriptor.systemKey == .housing || descriptor.systemKey == .food
                 : !descriptor.isRecommended,
-            isVisible: descriptor.isVisible
+            isVisible: descriptor.isVisible,
+            systemKey: descriptor.systemKey,
+            iconName: descriptor.iconName,
+            financeConfiguration: descriptor.financeConfiguration,
+            moneyBehavior: descriptor.moneyBehavior,
+            balanceCurrencyCode: descriptor.balanceCurrencyCode
         )
     }
 
@@ -392,10 +333,7 @@ struct StartOnboardingBuilder {
         systemKey: SystemSubcategoryKey,
         name: String? = nil,
         note: String? = nil,
-        percentage: Double? = nil,
-        minLimit: Double? = nil,
-        maxLimit: Double? = nil,
-        priority: SubcategoryPriorityLevel? = nil,
+        targetAmount: Double? = nil,
         iconName: String? = nil,
         isVisible: Bool = true,
         balanceCurrencyCode: String? = nil,
@@ -403,7 +341,11 @@ struct StartOnboardingBuilder {
         context: SystemCardPresentationContext
     ) -> StartSystemCardDescriptor {
         let definition = cardCatalog.definition(for: systemKey)
-        let behavior = definition.categoryType.defaultCardMoneyBehavior(systemKey: systemKey)
+        var financeConfiguration = definition.financeConfiguration
+        financeConfiguration?.targetAmount = targetAmount
+        if systemKey == .emergencyFund {
+            financeConfiguration?.fundingRule.minimumBalance = targetAmount ?? 0
+        }
 
         return StartSystemCardDescriptor(
             accountID: accountID,
@@ -412,11 +354,7 @@ struct StartOnboardingBuilder {
             name: name ?? (systemKey == .housing ? "Проживание" : definition.name),
             iconName: iconName ?? definition.iconName,
             note: note ?? cardCatalog.description(for: systemKey, context: context),
-            basePercentage: behavior == .expenseTracker ? 0 : (percentage ?? definition.defaultPercentage),
-            minLimit: behavior == .expenseTracker ? 0 : (minLimit ?? definition.defaultMinLimit),
-            maxLimit: behavior == .expenseTracker ? nil : maxLimit,
-            priority: priority ?? definition.defaultPriority,
-            fundingMode: definition.fundingMode,
+            financeConfiguration: financeConfiguration,
             moneyBehavior: definition.categoryType.defaultCardMoneyBehavior(
                 systemKey: systemKey
             ),
@@ -429,11 +367,9 @@ struct StartOnboardingBuilder {
 
     private func recommendationDescriptor(
         definition: SystemCardDefinition,
-        maxLimit: Double? = nil,
         balanceCurrencyCode: String? = nil,
         selectedRecommendations: Set<SystemSubcategoryKey>
     ) -> StartSystemCardDescriptor {
-        let behavior = definition.categoryType.defaultCardMoneyBehavior(systemKey: definition.systemKey)
         return StartSystemCardDescriptor(
             accountID: nil,
             categoryType: definition.categoryType,
@@ -441,11 +377,7 @@ struct StartOnboardingBuilder {
             name: definition.name,
             iconName: definition.iconName,
             note: definition.description,
-            basePercentage: behavior == .expenseTracker ? 0 : definition.defaultPercentage,
-            minLimit: behavior == .expenseTracker ? 0 : definition.defaultMinLimit,
-            maxLimit: behavior == .expenseTracker ? nil : maxLimit,
-            priority: definition.defaultPriority,
-            fundingMode: definition.fundingMode,
+            financeConfiguration: definition.financeConfiguration,
             moneyBehavior: definition.categoryType.defaultCardMoneyBehavior(
                 systemKey: definition.systemKey
             ),

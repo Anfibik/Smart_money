@@ -10,11 +10,23 @@ struct SystemCardDefinition: Identifiable, Hashable {
     let systemKey: SystemSubcategoryKey
     let categoryType: ExpenseCategoryType
     let description: String
-    let defaultPercentage: Double
-    let defaultMinLimit: Double
-    let defaultPriority: SubcategoryPriorityLevel
     let availability: SystemCardAvailability
-    let fundingMode: SubcategoryFundingMode
+
+    /// Только финансовые инструменты имеют параметры пополнения.
+    var financeConfiguration: FinanceCardConfiguration? {
+        switch systemKey {
+        case .emergencyFund:
+            return FinanceCardConfiguration(fundingRule: FinanceFundingRule(weight: 50, priority: .high))
+        case .goal:
+            return FinanceCardConfiguration()
+        case .currency:
+            return FinanceCardConfiguration(fundingRule: FinanceFundingRule(isAutomatic: false))
+        case .savings:
+            return FinanceCardConfiguration(fundingRule: FinanceFundingRule(priority: .low, isAutomatic: false))
+        default:
+            return nil
+        }
+    }
 
     var id: SystemSubcategoryKey { systemKey }
     var name: String { systemKey.defaultName }
@@ -71,49 +83,41 @@ struct SystemCardCatalog {
     }
 
     private static let standardDefinitions: [SystemCardDefinition] = [
-        definition(.housing, .essentials, "Коммунальные, ремонт, клининг...", 10, 0, .medium, .active),
-        definition(.food, .essentials, "Продукты, кафе, столовые, фастфуд...", 20, 0, .high, .active),
-        definition(.health, .essentials, "Лекарства, витамины, БАДы, больницы, стоматология и процедуры", 3, 0, .medium, .active),
-        definition(.hygiene, .essentials, "Парикмахерские, уход за телом и зубами...", 5, 500, .medium, .active),
-        definition(.household, .essentials, "Бытовая химия, хозяйственные товары и повседневные расходы на дом", 0, 0, .medium, .conditional),
-        definition(.children, .essentials, "Все детские расходы, кроме питания и здоровья", 10, 0, .medium, .conditional),
-        definition(.animals, .essentials, "Корм, уход, ветеринар", 3, 0, .medium, .conditional),
-        definition(.transport, .essentials, "Общественный транспорт, такси", 5, 1_000, .medium, .active),
-        definition(.communications, .essentials, "Мобильная связь, домашний интернет и необходимые цифровые сервисы", 0, 0, .medium, .active),
-        definition(.shopping, .wants, "Торговые центры, одежда и другие покупки", 15, 0, .high, .recommended),
-        definition(.entertainment, .wants, "Театры, прогулки, концерты, клубы...", 10, 0, .medium, .recommended),
-        definition(.hobby, .wants, "Затраты на любимое дело", 5, 0, .medium, .recommended),
-        definition(.travel, .wants, "Поездки, билеты, отпуск", 10, 0, .medium, .recommended),
-        definition(.restaurants, .wants, "Кафе, рестораны, доставки и встречи вне дома", 20, 0, .medium, .recommended),
-        definition(.gifts, .wants, "Праздники, сюрпризы, внимание близким", 5, 0, .medium, .recommended),
-        definition(.sport, .wants, "Зал, секции, инвентарь", 20, 0, .medium, .recommended),
-        definition(.beauty, .wants, "Косметика, уход, салоны и процедуры", 5, 0, .medium, .recommended),
-        definition(.subscriptions, .wants, "Сервисы, приложения и регулярные подписки", 5, 0, .medium, .recommended),
-        definition(.emergencyFund, .savings, "Финансовая подушка на 6 месяцев проживания", 50, 0, .high, .active),
-        definition(.currency, .savings, "Валютные накопления", 0, 0, .medium, .active, .manualOnly),
-        definition(.goal, .savings, "Крупная цель: квартира, дом, автомобиль или обучение ребёнка", 0, 0, .medium, .recommended),
-        definition(.savings, .savings, "Остаток финансов после достижения остальных целей", 0, 0, .low, .active, .manualOnly)
+        definition(.housing, .essentials, "Коммунальные, ремонт, клининг...", .active),
+        definition(.food, .essentials, "Продукты, кафе, столовые, фастфуд...", .active),
+        definition(.health, .essentials, "Лекарства, витамины, БАДы, больницы, стоматология и процедуры", .active),
+        definition(.hygiene, .essentials, "Парикмахерские, уход за телом и зубами...", .active),
+        definition(.household, .essentials, "Бытовая химия, хозяйственные товары и повседневные расходы на дом", .conditional),
+        definition(.children, .essentials, "Все детские расходы, кроме питания и здоровья", .conditional),
+        definition(.animals, .essentials, "Корм, уход, ветеринар", .conditional),
+        definition(.transport, .essentials, "Общественный транспорт, такси", .active),
+        definition(.communications, .essentials, "Мобильная связь, домашний интернет и необходимые цифровые сервисы", .active),
+        definition(.shopping, .wants, "Торговые центры, одежда и другие покупки", .recommended),
+        definition(.entertainment, .wants, "Театры, прогулки, концерты, клубы...", .recommended),
+        definition(.hobby, .wants, "Затраты на любимое дело", .recommended),
+        definition(.travel, .wants, "Поездки, билеты, отпуск", .recommended),
+        definition(.restaurants, .wants, "Кафе, рестораны, доставки и встречи вне дома", .recommended),
+        definition(.gifts, .wants, "Праздники, сюрпризы, внимание близким", .recommended),
+        definition(.sport, .wants, "Зал, секции, инвентарь", .recommended),
+        definition(.beauty, .wants, "Косметика, уход, салоны и процедуры", .recommended),
+        definition(.subscriptions, .wants, "Сервисы, приложения и регулярные подписки", .recommended),
+        definition(.emergencyFund, .savings, "Финансовая подушка на 6 месяцев проживания", .active),
+        definition(.currency, .savings, "Валютные накопления", .active),
+        definition(.goal, .savings, "Крупная цель: квартира, дом, автомобиль или обучение ребёнка", .recommended),
+        definition(.savings, .savings, "Остаток финансов после достижения остальных целей", .active)
     ]
 
     private static func definition(
         _ systemKey: SystemSubcategoryKey,
         _ categoryType: ExpenseCategoryType,
         _ description: String,
-        _ percentage: Double,
-        _ minLimit: Double,
-        _ priority: SubcategoryPriorityLevel,
-        _ availability: SystemCardAvailability,
-        _ fundingMode: SubcategoryFundingMode = .automatic
+        _ availability: SystemCardAvailability
     ) -> SystemCardDefinition {
         SystemCardDefinition(
             systemKey: systemKey,
             categoryType: categoryType,
             description: description,
-            defaultPercentage: percentage,
-            defaultMinLimit: minLimit,
-            defaultPriority: priority,
-            availability: availability,
-            fundingMode: fundingMode
+            availability: availability
         )
     }
 }

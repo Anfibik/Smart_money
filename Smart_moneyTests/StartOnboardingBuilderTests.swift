@@ -45,8 +45,8 @@ final class CurrentOnboardingBuilderTests: XCTestCase {
             savings.subcategories.first(where: { $0.systemKey == .emergencyFund })
         )
 
-        XCTAssertEqual(emergencyFund.priority, Smart_money.SubcategoryPriorityLevel.high.rawValue)
-        XCTAssertEqual(emergencyFund.minLimit, emergencyFund.maxLimit)
+        XCTAssertEqual(emergencyFund.financeConfiguration?.fundingRule.priority, .high)
+        XCTAssertEqual(emergencyFund.financeConfiguration?.fundingRule.minimumBalance, emergencyFund.financeConfiguration?.targetAmount)
 
         XCTAssertEqual(preview.configuration.emergencyTarget, 246_000, accuracy: 0.0001)
     }
@@ -82,7 +82,7 @@ final class CurrentOnboardingBuilderTests: XCTestCase {
         ]
 
         for descriptor in descriptors where keysWithoutMandatoryMinimum.contains(descriptor.systemKey) {
-            XCTAssertEqual(descriptor.minLimit, 0, accuracy: 0.0001)
+            XCTAssertEqual(descriptor.financeConfiguration?.fundingRule.minimumBalance ?? 0, 0, accuracy: 0.0001)
         }
 
         let goalTemplate = descriptors.first(where: {
@@ -92,12 +92,12 @@ final class CurrentOnboardingBuilderTests: XCTestCase {
             $0.systemKey == .goal && !$0.isRecommended
         })
         XCTAssertEqual(goalTemplate?.categoryType, .savings)
-        XCTAssertEqual(goalTemplate?.basePercentage, 0)
-        XCTAssertEqual(goalTemplate?.priority, .medium)
+        XCTAssertEqual(goalTemplate?.financeConfiguration?.fundingRule.weight, 0)
+        XCTAssertEqual(goalTemplate?.financeConfiguration?.fundingRule.priority, .medium)
         XCTAssertEqual(goalTemplate?.isActive, false)
-        XCTAssertNil(goalTemplate?.maxLimit)
+        XCTAssertNil(goalTemplate?.financeConfiguration?.targetAmount)
         XCTAssertEqual(activeGoal?.name, "Цель")
-        XCTAssertEqual(activeGoal?.maxLimit, 750_000)
+        XCTAssertEqual(activeGoal?.financeConfiguration?.targetAmount, 750_000)
         XCTAssertNotNil(activeGoal?.accountID)
     }
 
@@ -160,13 +160,11 @@ final class CurrentOnboardingBuilderTests: XCTestCase {
 
         for category in distribution.categoryAllocations {
             XCTAssertWholeHryvnia(category.allocatedAmount)
-            XCTAssertWholeHryvnia(category.deficitAmount)
 
             for subcategory in category.subcategoryAllocations {
                 XCTAssertWholeHryvnia(subcategory.allocatedAmount)
                 XCTAssertWholeHryvnia(subcategory.remainingAmount)
-                XCTAssertWholeHryvnia(subcategory.monthlyIncomeAmount)
-                XCTAssertWholeHryvnia(subcategory.monthlyIncomeDistributionAmount)
+                XCTAssertWholeHryvnia(subcategory.monthlyExpenseAmount)
             }
         }
     }

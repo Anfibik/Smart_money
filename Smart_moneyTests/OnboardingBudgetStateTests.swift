@@ -6,6 +6,78 @@ final class OnboardingBudgetStateTests: XCTestCase {
     private let period = BudgetPeriod(year: 2026, month: 9)
     private let factory = OnboardingBudgetStateFactory()
 
+    func testCompactConfigurationPreservesFinancialTargetsAndFundingRules() throws {
+        var state = try factory.makeState(from: makePreview(), for: period)
+        let emergencyIndex = try XCTUnwrap(state.finance.accounts.firstIndex { $0.kind == .emergencyFund })
+        // Сохранённая подушка без targetAmount продолжает использовать minimumBalance.
+        state.finance.accounts[emergencyIndex].targetAmount = nil
+        state.finance.accounts[emergencyIndex].fundingRule.minimumBalance = 123_456
+        state.finance.accounts.append(FinanceAccountState(
+            kind: .goal, name: "Обучение", iconName: "book.fill",
+            targetAmount: 75_000,
+            fundingRule: FinanceFundingRule(weight: 37, priority: .low, isAutomatic: false)
+        ))
+        let settings = AppBudgetPresentationAdapter.settings(from: state)
+        let decoded = try JSONDecoder().decode(BudgetSettings.self, from: JSONEncoder().encode(settings))
+        let rebuilt = try factory.makeUnfundedState(settings: decoded, for: period)
+        XCTAssertEqual(rebuilt.currencyCode, state.currencyCode)
+        XCTAssertEqual(rebuilt.essentials.housingPlannedAmount, state.essentials.housingPlannedAmount)
+        XCTAssertEqual(rebuilt.finance.accounts.map(\.id), state.finance.accounts.map(\.id))
+        XCTAssertEqual(rebuilt.finance.accounts.map(\.targetAmount), state.finance.accounts.map(\.targetAmount))
+        XCTAssertEqual(rebuilt.finance.accounts.map(\.fundingRule), state.finance.accounts.map(\.fundingRule))
+        XCTAssertEqual(rebuilt.finance.accounts.map(\.currencyCode), state.finance.accounts.map(\.currencyCode))
+        XCTAssertEqual(rebuilt.finance.accounts.map(\.isVisible), state.finance.accounts.map(\.isVisible))
+        XCTAssertTrue(rebuilt.finance.accounts.allSatisfy { $0.balanceAmount == 0 })
+    }
+
+    func testExpensePresentationAndConfigurationContainNoLegacyAllocationFields() throws {
+        let preview = makePreview()
+        let obsoleteFields: Set<String> = [
+            "percentage", "basePercentage", "fixedMinimumPercentage", "minLimit", "maxLimit",
+            "requiresMinimumAmount", "priority", "fundingMode", "deficitAmount"
+        ]
+        for card in preview.configuration.settings.categories.flatMap(\.subcategories)
+            where card.moneyBehavior == .expenseTracker {
+            let json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(card)) as? [String: Any])
+            XCTAssertTrue(obsoleteFields.isDisjoint(with: json.keys))
+            XCTAssertNil(json["financeConfiguration"])
+        }
+        for category in preview.distribution.categoryAllocations {
+            let fields = Set(Mirror(reflecting: category).children.compactMap(\.label))
+            XCTAssertFalse(fields.contains("reservedAmount"))
+            XCTAssertFalse(fields.contains("reserveSystemKey"))
+            for card in category.subcategoryAllocations {
+                let cardFields = Set(Mirror(reflecting: card).children.compactMap(\.label))
+                XCTAssertTrue(obsoleteFields.isDisjoint(with: cardFields))
+            }
+        }
+    }
+
+    func testFactoryRejectsMissingFinanceConfigurationInsteadOfLosingTarget() throws {
+        var settings = makePreview().configuration.settings
+        let index = try XCTUnwrap(settings.categories.firstIndex { $0.type == .savings })
+        settings.categories[index].subcategories[0].financeConfiguration = nil
+        XCTAssertThrowsError(try factory.makeUnfundedState(settings: settings, for: period)) {
+            XCTAssertEqual($0 as? OnboardingBudgetStateError, .inconsistentPreview)
+        }
+    }
+
+    func testFinancePresentationKeepsTargetSeparateFromBalance() throws {
+        var state = try factory.makeState(from: makePreview(), for: period)
+        let goal = FinanceAccountState(kind: .goal, name: "Поездка", iconName: "airplane",
+            balanceAmount: 50_000, targetAmount: 50_000)
+        state.finance.accounts.append(goal)
+        let distribution = AppBudgetPresentationAdapter.distribution(from: state)
+        let card = try XCTUnwrap(distribution.categoryAllocations.flatMap(\.subcategoryAllocations).first { $0.id == goal.id })
+        XCTAssertEqual(card.targetAmount, 50_000)
+        XCTAssertEqual(card.remainingAmount, 50_000)
+        XCTAssertEqual(card.monthlyExpenseAmount, 0)
+        let configuration = AppBudgetPresentationAdapter.settings(from: state)
+            .categories.flatMap(\.subcategories).first { $0.id == goal.id }?.financeConfiguration
+        XCTAssertEqual(configuration?.targetAmount, card.targetAmount)
+        XCTAssertEqual(try JSONDecoder().decode(AppBudgetState.self, from: JSONEncoder().encode(state)), state)
+    }
+
     func testInitialIncomeMatchesStatisticsAndRemainsCorrectAfterRollover() throws {
         for capital in [0.0, 50_000, 120_000, 400_000] {
             var state = try factory.makeState(from: makePreview(capital: capital), for: period)
@@ -43,7 +115,6 @@ final class OnboardingBudgetStateTests: XCTestCase {
                         XCTAssertEqual(category.id, source.id)
                         XCTAssertEqual(category.allocationPercentage, source.percentage)
                         XCTAssertEqual(category.availableAmount, source.availableAmount)
-                        XCTAssertEqual(source.reservedAmount, 0)
                         XCTAssertEqual(category.remainingAmount, source.remainingAmount)
                         XCTAssertEqual(category.periodIncomeAmount, source.monthlyIncomeAmount)
                         XCTAssertEqual(category.cards.map(\.id), source.subcategoryAllocations.map(\.id))
@@ -51,7 +122,7 @@ final class OnboardingBudgetStateTests: XCTestCase {
                     let sourceAccounts = try XCTUnwrap(preview.distribution.categoryAllocations.first { $0.type == .savings })
                     XCTAssertEqual(state.finance.accounts.map(\.id), sourceAccounts.subcategoryAllocations.map(\.id))
                     XCTAssertEqual(state.finance.accounts.map(\.balanceAmount), sourceAccounts.subcategoryAllocations.map(\.remainingAmount))
-                    XCTAssertEqual(state.finance.accounts.map(\.targetAmount), sourceAccounts.subcategoryAllocations.map(\.maxLimit))
+                    XCTAssertEqual(state.finance.accounts.map(\.targetAmount), sourceAccounts.subcategoryAllocations.map(\.targetAmount))
                 }
             }
         }
