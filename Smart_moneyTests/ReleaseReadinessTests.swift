@@ -3,6 +3,46 @@ import XCTest
 
 @MainActor
 final class ReleaseReadinessTests: XCTestCase {
+    func testPrivacyPolicyLinkIsHTTPSLocalizedAndHasNoPersonalParameters() throws {
+        for language in AppLanguage.allCases {
+            let url = AppPrivacyPolicy.url(language: language)
+            let components = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false))
+            XCTAssertEqual(components.scheme, "https")
+            XCTAssertEqual(components.host, "anfibik.github.io")
+            XCTAssertEqual(components.path, "/smart-money-privacy/")
+            XCTAssertEqual(components.fragment, language.rawValue)
+            XCTAssertNil(components.query)
+            XCTAssertNil(components.user)
+            XCTAssertNil(components.password)
+        }
+        XCTAssertEqual(AppPrivacyPolicy.url(), AppPrivacyPolicy.url(language: .current))
+    }
+
+    func testPrivacyPolicyMenuTitleIsTranslatedInShippingBundle() {
+        XCTAssertEqual(AppLocalization.text("Privacy policy", language: .russian), "Политика конфиденциальности")
+        XCTAssertEqual(AppLocalization.text("Privacy policy", language: .ukrainian), "Політика конфіденційності")
+        XCTAssertEqual(AppLocalization.text("Privacy policy", language: .english), "Privacy policy")
+    }
+
+    func testShippingBundleIncludesPrivacyManifestForLocalUserDefaults() throws {
+        let url = try XCTUnwrap(Bundle.main.url(forResource: "PrivacyInfo", withExtension: "xcprivacy"))
+        let data = try Data(contentsOf: url)
+        let plist = try XCTUnwrap(PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
+        XCTAssertEqual(plist["NSPrivacyTracking"] as? Bool, false)
+        XCTAssertEqual(plist["NSPrivacyTrackingDomains"] as? [String], [])
+        XCTAssertEqual((plist["NSPrivacyCollectedDataTypes"] as? [Any])?.count, 0)
+        let apis = try XCTUnwrap(plist["NSPrivacyAccessedAPITypes"] as? [[String: Any]])
+        XCTAssertEqual(apis.count, 1)
+        XCTAssertEqual(apis.first?["NSPrivacyAccessedAPIType"] as? String, "NSPrivacyAccessedAPICategoryUserDefaults")
+        XCTAssertEqual(apis.first?["NSPrivacyAccessedAPITypeReasons"] as? [String], ["CA92.1"])
+    }
+
+    func testShippingSceneManifestIsDictionaryAndLanguagesArePresent() throws {
+        let manifest = try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "UIApplicationSceneManifest") as? [String: Any])
+        XCTAssertEqual(manifest["UIApplicationSupportsMultipleScenes"] as? Bool, false)
+        XCTAssertTrue(Set(["ru", "uk", "en"]).isSubset(of: Set(Bundle.main.localizations)))
+    }
+
     private let september = BudgetPeriod(year: 2026, month: 9)
     private let october = BudgetPeriod(year: 2026, month: 10)
 
@@ -33,6 +73,25 @@ final class ReleaseReadinessTests: XCTestCase {
             let state = try OnboardingBudgetStateFactory().makeState(from: preview, for: september)
             XCTAssertEqual(state.domesticRemainingAmount, 200_000)
             XCTAssertEqual(state.finance.foreignCurrencyAccounts.first?.balanceAmount, 123)
+        }
+    }
+
+    func testMalformedRegionalInputCannotChangeMoneyOrHistory() throws {
+        let model = try model()
+        let before = try XCTUnwrap(model.state)
+        let expenseID = try XCTUnwrap(before.essentials.cards.first?.id)
+        let savingsID = try XCTUnwrap(before.finance.accounts.first { $0.kind == .savings }?.id)
+        for identifier in ["en_US", "uk_UA", "ru_RU", "de_DE"] {
+            let locale = Locale(identifier: identifier)
+            for raw in ["-500", "1,234.567", "1.234,567", "123abc", "1e3", "100\n200"] {
+                let edited = CurrencyInputFormatter.sanitized(raw, locale: locale)
+                let amount = CurrencyInputFormatter.value(from: edited, allowsNegative: false, locale: locale)
+                XCTAssertTrue(amount.isNaN)
+                XCTAssertThrowsError(try model.addIncome(amount, for: september))
+                XCTAssertThrowsError(try model.registerExpense(category: .essentials, cardID: expenseID, amount: amount, for: september))
+                XCTAssertThrowsError(try model.performFinanceOperation(.depositSavings(accountID: savingsID, amount: amount), for: september))
+                XCTAssertEqual(model.state, before)
+            }
         }
     }
 
@@ -180,7 +239,7 @@ final class ReleaseReadinessTests: XCTestCase {
         await waitForSave(store)
         XCTAssertTrue(model.isSaving)
         XCTAssertEqual(model.state, before)
-        model.resetToInitialSystemState()
+        XCTAssertFalse(model.resetToInitialSystemState())
         XCTAssertEqual(model.state, before)
         do {
             try await model.performSavedAction(now: date(9, 15)) { try model.addIncome(200, for: september) }

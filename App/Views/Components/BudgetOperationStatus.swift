@@ -9,18 +9,18 @@ private struct BudgetOperationStatus: ViewModifier {
             .interactiveDismissDisabled(model.isSaving)
             .overlay {
                 if model.isSaving {
-                    ProgressView("Сохранение…")
+                    ProgressView(AppLocalization.text("Saving…"))
                         .padding(20)
                         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .contentShape(Rectangle())
                 }
             }
-            .alert("Операция не выполнена", isPresented: Binding(
+            .alert(AppLocalization.text(model.loadStatus == .resetIncomplete ? "Reset incomplete" : "Transaction failed"), isPresented: Binding(
                 get: { model.operationError != nil },
                 set: { if !$0 { model.operationError = nil } }
             )) {
-                Button("Понятно") { model.operationError = nil }
+                Button(AppLocalization.text("OK")) { model.operationError = nil }
             } message: {
                 Text(model.operationError ?? "")
             }

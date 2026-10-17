@@ -6,6 +6,7 @@ enum AppBudgetStateLoadStatus: Equatable {
     case recoveredFromBackup
     case unsupportedSchema(found: Int)
     case unrecoverable
+    case resetIncomplete
 }
 
 struct AppBudgetStateLoadResult {
@@ -29,7 +30,8 @@ extension AppBudgetStateStoring {
 }
 
 protocol AppBudgetStateClearing {
-    func clear()
+    @discardableResult
+    func clear() -> Bool
 }
 
 protocol AppBudgetStateFlushing {
@@ -62,6 +64,7 @@ final class AppBudgetStateStore: AppBudgetStateStoring, AppBudgetStateClearing, 
     private let fileManager: FileManager
     private let fileURL: URL
     private let backupFileURL: URL
+    private var resetMarkerURL: URL { fileURL.appendingPathExtension("reset-pending") }
     private let writeQueue: DispatchQueue
     private var pendingSave: DispatchWorkItem?
     private var pendingState: AppBudgetState?
@@ -94,6 +97,11 @@ final class AppBudgetStateStore: AppBudgetStateStoring, AppBudgetStateClearing, 
     }
 
     func loadWithRecovery() -> AppBudgetStateLoadResult {
+        // A previously confirmed reset must not resurrect the surviving backup.
+        if fileManager.fileExists(atPath: resetMarkerURL.path) {
+            isWriteProtected = true
+            return AppBudgetStateLoadResult(state: nil, status: .resetIncomplete)
+        }
         let primaryData = try? Data(contentsOf: fileURL)
         let backupData = try? Data(contentsOf: backupFileURL)
         let primary: DecodedFile
@@ -238,15 +246,32 @@ final class AppBudgetStateStore: AppBudgetStateStoring, AppBudgetStateClearing, 
         return save(pendingState)
     }
 
-    func clear() {
+    @discardableResult
+    func clear() -> Bool {
         pendingSave?.cancel()
         pendingSave = nil
         pendingState = nil
-        writeQueue.sync {
-            try? fileManager.removeItem(at: fileURL)
-            try? fileManager.removeItem(at: backupFileURL)
+        let cleared = writeQueue.sync {
+            do {
+                try ensureDirectoryExists()
+                // Persist intent before deleting either file. Leave the marker
+                // in place on any failure, including failure to delete it last.
+                if !fileManager.fileExists(atPath: resetMarkerURL.path) {
+                    try Data("reset-pending".utf8).write(to: resetMarkerURL, options: .atomic)
+                }
+                for url in [fileURL, backupFileURL] where fileManager.fileExists(atPath: url.path) {
+                    try fileManager.removeItem(at: url)
+                }
+                guard !fileManager.fileExists(atPath: fileURL.path),
+                      !fileManager.fileExists(atPath: backupFileURL.path) else { return false }
+                try fileManager.removeItem(at: resetMarkerURL)
+                return !fileManager.fileExists(atPath: resetMarkerURL.path)
+            } catch {
+                return false
+            }
         }
-        isWriteProtected = false
+        isWriteProtected = !cleared
+        return cleared
     }
 
     private func ensureDirectoryExists() throws {
@@ -298,6 +323,10 @@ final class AppBudgetStateStore: AppBudgetStateStoring, AppBudgetStateClearing, 
         backupFileURL: URL
     ) -> Bool {
         do {
+            // Also protect a new store instance that saves without loading first.
+            guard !fileManager.fileExists(atPath: fileURL.appendingPathExtension("reset-pending").path) else {
+                return false
+            }
             // Recheck on the serial writer too: callers may save before loading,
             // or a file may have changed since the last load.
             for url in [fileURL, backupFileURL] where fileManager.fileExists(atPath: url.path) {

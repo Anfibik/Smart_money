@@ -22,11 +22,7 @@ enum ExpenseCategoryType: String, Codable, CaseIterable, Hashable {
     case savings
 
     var title: String {
-        switch self {
-        case .essentials: return "Основные"
-        case .wants: return "Желаемые"
-        case .savings: return "Финансы"
-        }
+        localizedName()
     }
 
     /// Базовое распределение между 3 главными категориями

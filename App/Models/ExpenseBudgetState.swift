@@ -105,6 +105,7 @@ struct ExpenseCardState: Identifiable, Codable, Hashable {
     let id: UUID
     let kind: ExpenseCardKind
     var name: String
+    var familyRole: FamilyCardRole?
     var iconName: String
     var isVisible: Bool
     var isArchived: Bool = false
@@ -118,13 +119,15 @@ struct ExpenseCardState: Identifiable, Codable, Hashable {
         iconName: String,
         isVisible: Bool = true,
         isRequired: Bool = false,
-        periodSpentAmount: Double = 0
+        periodSpentAmount: Double = 0,
+        familyRole: FamilyCardRole? = nil
     ) {
         let required = isRequired || kind.isAlwaysVisible
 
         self.id = id
         self.kind = kind
-        self.name = CoreBudgetValue.nonEmpty(name, fallback: "Без названия")
+        self.name = CoreBudgetValue.nonEmpty(name, fallback: AppLocalization.text("Untitled"))
+        self.familyRole = kind == .family ? familyRole : nil
         self.iconName = CoreBudgetValue.nonEmpty(iconName, fallback: "circle.grid.2x2.fill")
         self.isVisible = required || isVisible
         self.isRequired = required

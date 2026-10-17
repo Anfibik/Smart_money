@@ -1,13 +1,12 @@
 import SwiftUI
 
 struct ContentView: View {
+    @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var budgetViewModel: AppBudgetViewModel
     private let installMetadataService = AppInstallMetadataService()
-    @State private var incomeInput: String = ""
-    @State private var isIncomeInputVisible = false
+    @State private var incomeDraft = IncomeEntryDraft()
     @State private var isIncomeDestinationPickerPresented = false
-    @State private var pendingIncomeAmount: Double?
     @State private var isShowingInitialSetup = false
     @State private var didBootstrapInitialSetup = false
     @State private var isShowingResetSetupAlert = false
@@ -18,7 +17,6 @@ struct ContentView: View {
     @State private var didInitializeCategoryExpansion = false
     @State private var isDashboardSummaryExpanded = false
     @State private var selectedDashboardPeriod: BudgetPeriod?
-    @State private var dashboardMonthTransitionDirection = 1
 
     init() {
         _budgetViewModel = StateObject(wrappedValue: AppBudgetViewModel())
@@ -78,6 +76,7 @@ struct ContentView: View {
 
                         StorageRecoveryFailureView(
                             report: budgetViewModel.storageRecoveryReport,
+                            isResetPending: budgetViewModel.loadStatus == .resetIncomplete,
                             onDiscardDamagedData: resolveUnrecoverableStorage
                         )
                         .padding(24)
@@ -110,22 +109,22 @@ struct ContentView: View {
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if isIncomeInputVisible {
-                AmountKeypadView(
-                    amountInput: $incomeInput,
-                    canSubmit: hasIncomeDigits,
-                    submitTitle: "Внести",
-                    disabledSubmitTitle: "Введите сумму",
-                    onSubmit: presentIncomeDestinationPicker
+            if incomeDraft.isVisible {
+                IncomeEntryPanelView(
+                    draft: $incomeDraft,
+                    currencyCode: budgetViewModel.settings.currencyCode,
+                    onSubmit: presentIncomeDestinationPicker,
+                    onCancel: collapseIncomeInput
                 )
                 .padding(.horizontal, 16)
                 .padding(.top, 10)
                 .padding(.bottom, 12)
                 .background(AppTheme.appBackground)
+                .disabled(isSideMenuOpen)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .animation(.easeInOut(duration: 0.24), value: isIncomeInputVisible)
+        .animation(.easeInOut(duration: 0.24), value: incomeDraft.isVisible)
         .fullScreenCover(isPresented: $isShowingInitialSetup) {
             StartOnboardingFlowView { preview in
                 Task { do {
@@ -162,25 +161,25 @@ struct ContentView: View {
             guard scenePhase == .active else { return }
             await budgetViewModel.monitorReportingMonth()
         }
-        .alert("Сброс первичной настройки", isPresented: $isShowingResetSetupAlert) {
-            Button("Отмена", role: .cancel) {}
-            Button("Сбросить", role: .destructive) {
+        .alert(AppLocalization.text("Reset initial setup"), isPresented: $isShowingResetSetupAlert) {
+            Button(AppLocalization.text("Cancel"), role: .cancel) {}
+            Button(AppLocalization.text("Reset setup"), role: .destructive) {
                 resetInitialSetup()
             }
         } message: {
-            Text("Системные карточки нужно будет настроить заново.")
+            Text(AppLocalization.text("You will need to set up the default cards again."))
         }
         .confirmationDialog(
-            "Куда внести деньги?",
+            AppLocalization.text("Where should the deposit go?"),
             isPresented: $isIncomeDestinationPickerPresented,
             titleVisibility: .visible
         ) {
-            Button("Общий бюджет") {
+            Button(AppLocalization.text("Overall budget")) {
                 submitIncome(to: .overallBudget)
             }
 
             if let cushion = financeAccount(kind: .emergencyFund) {
-                Button("Подушка") {
+                Button(AppLocalization.text("Emergency fund")) {
                     submitIncome(to: .financeAccount(
                         id: cushion.id,
                         kind: cushion.kind
@@ -189,7 +188,7 @@ struct ContentView: View {
             }
 
             if let savings = financeAccount(kind: .savings) {
-                Button("Накопления") {
+                Button(AppLocalization.text("Savings")) {
                     submitIncome(to: .financeAccount(
                         id: savings.id,
                         kind: savings.kind
@@ -207,231 +206,64 @@ struct ContentView: View {
                 .disabled((goal.remainingToTargetAmount ?? 0) <= 0)
             }
 
-            Button("Отмена", role: .cancel) {
-                pendingIncomeAmount = nil
+            Button(AppLocalization.text("Cancel"), role: .cancel) {
+                incomeDraft.pendingAmount = nil
             }
         } message: {
-            Text("Выберите назначение для всей введённой суммы.")
+            Text(AppLocalization.text("Choose where the entire amount should go."))
         }
     }
 
     private var incomeTopBar: some View {
         HStack(alignment: .top, spacing: 8) {
             Button {
-                handleLeftIncomeButtonTap()
+                showIncomeInput()
             } label: {
-                if isIncomeInputVisible {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 44, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 56, height: 56)
-                } else {
-                    Image(systemName: "plus")
-                        .font(.system(size: 30, weight: .semibold))
-                        .foregroundStyle(AppTheme.positive)
-                        .frame(width: 44, height: 44)
-                        .background(AppTheme.appBackground)
-                        .clipShape(Circle())
-                        .overlay {
-                            Circle()
-                                .stroke(AppTheme.positive, lineWidth: 2)
-                        }
-                        .frame(width: 56, height: 56)
-                }
+                Image(systemName: "plus")
+                    .font(.system(size: 30, weight: .semibold))
+                    .foregroundStyle(AppTheme.positive)
+                    .frame(width: 44, height: 44)
+                    .background(AppTheme.appBackground)
+                    .clipShape(Circle())
+                    .overlay {
+                        Circle()
+                            .stroke(AppTheme.positive, lineWidth: 2)
+                    }
+                    .frame(width: 56, height: 56)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(isIncomeInputVisible ? "Скрыть ввод дохода" : "Показать ввод дохода")
-            if isIncomeInputVisible {
-                incomeAmountDisplay
-                    .frame(maxWidth: .infinity)
-                    .transition(.move(edge: .trailing).combined(with: .opacity))
-            } else if let state = budgetViewModel.state {
-                let summary = dashboardSummary(for: state)
-                VStack(spacing: 0) {
-                    Text("Баланс")
-                        .font(.caption)
-                        .foregroundStyle(AppTheme.secondaryText)
-
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.28)) {
-                            if isDashboardSummaryExpanded {
-                                isDashboardSummaryExpanded = false
-                                selectedDashboardPeriod = nil
-                            } else {
-                                selectedDashboardPeriod = nil
-                                isDashboardSummaryExpanded = true
-                            }
-                        }
-                    } label: {
-                        VStack(spacing: 4) {
-                            Text(
-                                AppCurrencyFormatter.string(
-                                    summary.balanceAmount,
-                                    currencyCode: state.currencyCode
-                                )
-                            )
-                            .font(.title3.weight(.semibold))
-                            .foregroundStyle(
-                                summary.balanceAmount < -0.005
-                                    ? AppTheme.negative
-                                    : AppTheme.primaryText
-                            )
-                            .monospacedDigit()
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.6)
-
-                            HStack(spacing: 7) {
-                                Image(systemName: "chevron.down")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(AppTheme.secondaryText)
-                                    .rotationEffect(
-                                        .degrees(isDashboardSummaryExpanded ? 180 : 0)
-                                    )
-
-                                Capsule()
-                                    .fill(AppTheme.mutedIcon.opacity(0.65))
-                                    .frame(height: 1)
-
-                                Image(systemName: "chevron.down")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(AppTheme.secondaryText)
-                                    .rotationEffect(
-                                        .degrees(isDashboardSummaryExpanded ? 180 : 0)
-                                    )
-                            }
-                        }
-                        .frame(maxWidth: .infinity)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Общий баланс")
-                    .accessibilityValue(
-                        AppCurrencyFormatter.string(
-                            summary.balanceAmount,
-                            currencyCode: state.currencyCode
-                        )
-                    )
-                    .accessibilityHint(
-                        isDashboardSummaryExpanded
-                            ? "Скрыть сводные показатели"
-                            : "Показать сводные показатели"
-                    )
-
-                    VStack(spacing: 1) {
-                        Text(monthTitle(for: summary.period))
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(AppTheme.primaryText)
-
-                        dashboardMonthlyAmount(
-                            "Остаток: \(AppCurrencyFormatter.string(summary.openingAmount, currencyCode: state.currencyCode))",
-                            color: summary.openingAmount < -0.005
-                                ? AppTheme.negative
-                                : AppTheme.secondaryText
-                        )
-
-                        dashboardMonthlyAmount(
-                            "Доход: + \(AppCurrencyFormatter.string(summary.incomeAmount, currencyCode: state.currencyCode))",
-                            color: AppTheme.positive
-                        )
-
-                        dashboardMonthlyAmount(
-                            "Расход: - \(AppCurrencyFormatter.string(summary.expenseAmount, currencyCode: state.currencyCode))",
-                            color: AppTheme.warning
-                        )
-                    }
-                    .fixedSize(horizontal: false, vertical: true)
-                    .offset(y: isDashboardSummaryExpanded ? 0 : -14)
-                    .opacity(isDashboardSummaryExpanded ? 1 : 0)
-                    .frame(
-                        height: isDashboardSummaryExpanded ? 67 : 0,
-                        alignment: .top
-                    )
-                    .clipped()
-                }
-                .id(summary.period.key)
-                .frame(maxWidth: .infinity, alignment: .center)
-                .clipped()
-                .transition(dashboardMonthTransition)
-                .simultaneousGesture(
-                    DragGesture(minimumDistance: 18)
-                        .onEnded { value in
-                            handleDashboardMonthSwipe(
-                                translation: value.translation,
-                                state: state,
-                                displayedPeriod: summary.period
-                            )
-                        }
+            .accessibilityLabel(AppLocalization.text("Show income entry"))
+            .accessibilityIdentifier("income.show")
+            if let state = budgetViewModel.state {
+                DashboardMonthSummaryView(
+                    timeline: DashboardMonthTimeline(state: state),
+                    currencyCode: state.currencyCode,
+                    isExpanded: $isDashboardSummaryExpanded,
+                    selectedPeriod: $selectedDashboardPeriod
                 )
             } else {
                 Spacer(minLength: 8)
             }
 
             Button {
-                handleRightTopButtonTap()
+                toggleSideMenu()
             } label: {
-                if shouldShowSubmitIncomeAction {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 44, weight: .medium))
-                        .foregroundStyle(AppTheme.positive)
-                        .frame(width: 56, height: 56)
-                } else {
-                    Image(systemName: "line.3.horizontal")
-                        .font(.system(size: 24, weight: .semibold))
-                        .foregroundStyle(AppTheme.accent)
-                        .frame(width: 44, height: 44)
-                        .background(AppTheme.appBackground)
-                        .clipShape(Circle())
-                        .overlay {
-                            Circle()
-                                .stroke(AppTheme.accent, lineWidth: 2)
-                        }
-                        .frame(width: 56, height: 56)
-                }
+                Image(systemName: "line.3.horizontal")
+                    .font(.system(size: 24, weight: .semibold))
+                    .foregroundStyle(AppTheme.accent)
+                    .frame(width: 44, height: 44)
+                    .background(AppTheme.appBackground)
+                    .clipShape(Circle())
+                    .overlay {
+                        Circle()
+                            .stroke(AppTheme.accent, lineWidth: 2)
+                    }
+                    .frame(width: 56, height: 56)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(shouldShowSubmitIncomeAction ? "Подтвердить доход" : "Открыть меню")
+            .accessibilityLabel(AppLocalization.text("Open menu"))
         }
-        .animation(.easeInOut(duration: 0.22), value: isIncomeInputVisible)
-        .animation(.easeInOut(duration: 0.18), value: shouldShowSubmitIncomeAction)
         .animation(.easeInOut(duration: 0.28), value: isDashboardSummaryExpanded)
-    }
-
-    private var shouldShowSubmitIncomeAction: Bool {
-        isIncomeInputVisible && hasIncomeDigits
-    }
-
-    private var incomeAmountDisplay: some View {
-        HStack(spacing: 8) {
-            Text(incomeInput.isEmpty ? "Введите доход" : incomeInput)
-                .font(.body.weight(.medium))
-                .foregroundStyle(
-                    incomeInput.isEmpty ? AppTheme.secondaryText : AppTheme.primaryText
-                )
-                .monospacedDigit()
-                .lineLimit(1)
-                .minimumScaleFactor(0.65)
-
-            Spacer(minLength: 4)
-
-            Text(AppCurrencyFormatter.symbol(for: budgetViewModel.settings.currencyCode))
-                .foregroundStyle(AppTheme.secondaryText)
-        }
-        .padding(.horizontal, 14)
-        .frame(minHeight: 50)
-        .background(AppTheme.cardBackground)
-        .overlay {
-            RoundedRectangle(cornerRadius: 12)
-                .stroke(AppTheme.accent, lineWidth: 1.5)
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 12))
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("Сумма дохода")
-        .accessibilityValue(incomeInput.isEmpty ? "Не введена" : incomeInput)
-    }
-
-    private var hasIncomeDigits: Bool {
-        let value = CurrencyInputFormatter.value(from: incomeInput, allowsNegative: false)
-        return BudgetInputLimit.isValid(value) && value > 0
     }
 
     private var defaultExpandedCategoryIDs: Set<UUID> {
@@ -450,30 +282,33 @@ struct ContentView: View {
         [
             SideMenuItemDescriptor(
                 id: "history",
-                title: "История",
+                title: AppLocalization.text("History"),
                 systemImage: "clock.arrow.circlepath"
             ),
             SideMenuItemDescriptor(
                 id: "statistics",
-                title: "Статистика",
+                title: AppLocalization.text("Statistics"),
                 systemImage: "chart.bar.xaxis"
+            ),
+            SideMenuItemDescriptor(
+                id: "language",
+                title: AppLocalization.text("App language"),
+                systemImage: "globe"
+            ),
+            SideMenuItemDescriptor(
+                id: "privacy",
+                title: AppLocalization.text("Privacy policy"),
+                systemImage: "hand.raised"
             )
         ]
     }
 
-    private func handleLeftIncomeButtonTap() {
-        if isIncomeInputVisible {
-            collapseIncomeInput()
-            return
-        }
-
+    private func showIncomeInput() {
+        guard !incomeDraft.isVisible else { return }
         closeSideMenu()
         withAnimation(.easeInOut(duration: 0.22)) {
-            isDashboardSummaryExpanded = false
-            selectedDashboardPeriod = nil
-            isIncomeInputVisible = true
+            incomeDraft.show()
         }
-
     }
 
     private func initializeCategoryExpansionIfNeeded() {
@@ -482,115 +317,6 @@ struct ContentView: View {
 
         let initialIDs = defaultExpandedCategoryIDs
         expandedCategoryIDs = initialIDs
-    }
-
-    private func handleRightTopButtonTap() {
-        if shouldShowSubmitIncomeAction {
-            presentIncomeDestinationPicker()
-        } else {
-            toggleSideMenu()
-        }
-    }
-
-    private func dashboardMonthlyAmount(_ value: String, color: Color) -> some View {
-        Text(value)
-            .font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(color)
-            .monospacedDigit()
-            .lineLimit(1)
-            .minimumScaleFactor(0.6)
-    }
-
-    private struct DashboardPeriodSummary {
-        let period: BudgetPeriod
-        let openingAmount: Double
-        let incomeAmount: Double
-        let expenseAmount: Double
-        let balanceAmount: Double
-    }
-
-    private var dashboardMonthTransition: AnyTransition {
-        let insertionEdge: Edge = dashboardMonthTransitionDirection > 0
-            ? .trailing
-            : .leading
-        let removalEdge: Edge = dashboardMonthTransitionDirection > 0
-            ? .leading
-            : .trailing
-        return .asymmetric(
-            insertion: .move(edge: insertionEdge).combined(with: .opacity),
-            removal: .move(edge: removalEdge).combined(with: .opacity)
-        )
-    }
-
-    private func dashboardSummary(for state: AppBudgetState) -> DashboardPeriodSummary {
-        if let selectedDashboardPeriod,
-           selectedDashboardPeriod != state.period,
-           let snapshot = state.monthlySnapshots.first(where: {
-               $0.period == selectedDashboardPeriod
-           }) {
-            return DashboardPeriodSummary(
-                period: snapshot.period,
-                openingAmount: snapshot.openingAmount,
-                incomeAmount: snapshot.incomeAmount,
-                expenseAmount: snapshot.expenseAmount,
-                balanceAmount: snapshot.closingAmount
-            )
-        }
-
-        return DashboardPeriodSummary(
-            period: state.period,
-            openingAmount: state.periodOpeningAmount,
-            incomeAmount: state.periodIncomeAmount,
-            expenseAmount: state.periodSpentAmount,
-            balanceAmount: state.domesticRemainingAmount
-        )
-    }
-
-    private func handleDashboardMonthSwipe(
-        translation: CGSize,
-        state: AppBudgetState,
-        displayedPeriod: BudgetPeriod
-    ) {
-        guard isDashboardSummaryExpanded,
-              abs(translation.width) >= 36,
-              abs(translation.width) > abs(translation.height) * 1.15 else {
-            return
-        }
-
-        let periods = ([state.period] + state.monthlySnapshots.map(\.period))
-            .sorted { periodIndex($0) > periodIndex($1) }
-        guard let currentIndex = periods.firstIndex(of: displayedPeriod) else {
-            return
-        }
-
-        let targetIndex: Int
-        if translation.width < 0 {
-            targetIndex = currentIndex + 1
-        } else {
-            targetIndex = currentIndex - 1
-        }
-        guard periods.indices.contains(targetIndex) else { return }
-
-        dashboardMonthTransitionDirection = targetIndex > currentIndex ? 1 : -1
-        let targetPeriod = periods[targetIndex]
-        withAnimation(.easeInOut(duration: 0.26)) {
-            selectedDashboardPeriod = targetPeriod == state.period
-                ? nil
-                : targetPeriod
-        }
-    }
-
-    private func periodIndex(_ period: BudgetPeriod) -> Int {
-        period.year * 12 + period.month - 1
-    }
-
-    private func monthTitle(for period: BudgetPeriod) -> String {
-        let monthNames = [
-            "Январь", "Февраль", "Март", "Апрель", "Май", "Июнь",
-            "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"
-        ]
-        guard monthNames.indices.contains(period.month - 1) else { return "" }
-        return monthNames[period.month - 1]
     }
 
     private var goalAccounts: [FinanceAccountState] {
@@ -602,14 +328,12 @@ struct ContentView: View {
     }
 
     private func presentIncomeDestinationPicker() {
-        let value = CurrencyInputFormatter.value(from: incomeInput, allowsNegative: false)
-        guard BudgetInputLimit.isValid(value), value > 0 else { return }
-        pendingIncomeAmount = value
+        guard incomeDraft.prepareSubmission() else { return }
         isIncomeDestinationPickerPresented = true
     }
 
     private func submitIncome(to destination: IncomeDestination) {
-        guard let value = pendingIncomeAmount else { return }
+        guard let value = incomeDraft.pendingAmount else { return }
         Task {
             do {
                 try await budgetViewModel.performSavedAction {
@@ -637,10 +361,9 @@ struct ContentView: View {
                         )
                     }
                 }
-                pendingIncomeAmount = nil
                 collapseIncomeInput()
             } catch {
-                pendingIncomeAmount = nil
+                incomeDraft.pendingAmount = nil
                 budgetViewModel.showOperationError(error)
             }
         }
@@ -658,9 +381,7 @@ struct ContentView: View {
     private func collapseIncomeInput() {
         withAnimation(.easeInOut(duration: 0.22)) {
             isIncomeDestinationPickerPresented = false
-            pendingIncomeAmount = nil
-            isIncomeInputVisible = false
-            incomeInput = ""
+            incomeDraft.cancel()
         }
     }
 
@@ -679,9 +400,15 @@ struct ContentView: View {
     private func handleSideMenuSelection(_ item: SideMenuItemDescriptor) {
         closeSideMenu()
         if item.id == "history" {
+            collapseIncomeInput()
             isShowingHistory = true
         } else if item.id == "statistics" {
+            collapseIncomeInput()
             isShowingHistoryAndStatistics = true
+        } else if item.id == "language", let url = URL(string: UIApplication.openSettingsURLString) {
+            openURL(url)
+        } else if item.id == "privacy" {
+            openURL(AppPrivacyPolicy.url())
         }
     }
 
@@ -702,7 +429,8 @@ struct ContentView: View {
     }
 
     private func resetInitialSetup() {
-        budgetViewModel.resetToInitialSystemState()
+        guard budgetViewModel.resetToInitialSystemState() else { return }
+        collapseIncomeInput()
         expandedCategoryIDs = []
         didInitializeCategoryExpansion = false
         isShowingInitialSetup = true
@@ -728,39 +456,39 @@ private extension StorageRecoveryReport {
     var recoveryNoticeMessage: String {
         switch (budgetState, history) {
         case (.recoveredFromBackup, .recoveredFromBackup):
-            return "Бюджет и история восстановлены из резервных копий."
+            return AppLocalization.text("The budget and history were restored from backups.")
         case (.recoveredFromBackup, _):
-            return "Бюджет восстановлен из резервной копии."
+            return AppLocalization.text("The budget was restored from a backup.")
         case (_, .recoveredFromBackup):
-            return "История операций восстановлена из резервной копии."
+            return AppLocalization.text("Transaction history was restored from a backup.")
         default:
-            return "Данные восстановлены из резервной копии."
+            return AppLocalization.text("Data was restored from a backup.")
         }
     }
 
     var failureTitle: String {
         switch (budgetState, history) {
         case (.unrecoverable, .unrecoverable):
-            return "Не удалось восстановить данные"
+            return AppLocalization.text("Could not restore data")
         case (.unrecoverable, _):
-            return "Не удалось прочитать бюджет"
+            return AppLocalization.text("Could not read budget")
         default:
-            return "Не удалось прочитать историю"
+            return AppLocalization.text("Could not read history")
         }
     }
 
     var failureMessage: String {
         if budgetState == .unrecoverable {
-            return "Основная и резервная копии бюджета повреждены. Приложение не перезаписывало их пустыми данными. Для продолжения потребуется удалить сохранённый бюджет и историю, затем пройти настройку заново."
+            return AppLocalization.text("The budget and its backup are corrupted. The app has not overwritten them with empty data. To continue, delete the saved budget and history, then complete setup again.")
         }
 
-        return "Основная и резервная копии истории повреждены. Сам бюджет сохранён и не будет сброшен. Можно удалить только повреждённую историю."
+        return AppLocalization.text("The history and its backup are corrupted. Your budget is safe and will not be reset. You can delete just the corrupted history.")
     }
 
     var discardButtonTitle: String {
         budgetState == .unrecoverable
-            ? "Сбросить и настроить заново"
-            : "Удалить повреждённую историю"
+            ? AppLocalization.text("Reset and set up again")
+            : AppLocalization.text("Delete corrupted history")
     }
 }
 
@@ -783,7 +511,7 @@ private struct StorageRecoveryNoticeView: View {
                     .frame(width: 28, height: 28)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Закрыть сообщение")
+            .accessibilityLabel(AppLocalization.text("Dismiss message"))
         }
         .padding(12)
         .background(AppTheme.cardBackground)
@@ -794,6 +522,7 @@ private struct StorageRecoveryNoticeView: View {
 
 private struct StorageRecoveryFailureView: View {
     let report: StorageRecoveryReport
+    var isResetPending = false
     let onDiscardDamagedData: () -> Void
 
     var body: some View {
@@ -802,17 +531,19 @@ private struct StorageRecoveryFailureView: View {
                 .font(.system(size: 42))
                 .foregroundStyle(AppTheme.negative)
 
-            Text(report.failureTitle)
+            Text(isResetPending ? AppLocalization.text("Reset incomplete") : report.failureTitle)
                 .font(.title3.weight(.bold))
                 .multilineTextAlignment(.center)
 
-            Text(report.failureMessage)
+            Text(isResetPending
+                 ? AppLocalization.text("Could not finish resetting data. Some files may have been deleted. Retry the reset before creating a new budget.")
+                 : report.failureMessage)
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
 
             Button(role: .destructive, action: onDiscardDamagedData) {
-                Text(report.discardButtonTitle)
+                Text(isResetPending ? AppLocalization.text("Retry reset") : report.discardButtonTitle)
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)

@@ -158,7 +158,7 @@ final class EmergencyFundTests: XCTestCase {
         let service = CardHistoryService()
         let rows = service.rows(from: vm.historyEntries, cardID: id, now: now, calendar: calendar)
         XCTAssertEqual(rows.map(\.amount), [-5, 15, 25])
-        XCTAssertEqual(rows.map(\.title), ["Извлечение в Основные", "Ручное пополнение", "Автоматическое пополнение"])
+        XCTAssertEqual(rows.map(\.title), ["Withdrawal to Needs", "Manual deposit", "Automatic deposit"].map { AppLocalization.text($0) })
         XCTAssertTrue(service.rows(from: vm.historyEntries, cardID: UUID(), now: now, calendar: calendar).isEmpty)
     }
 

@@ -3,6 +3,68 @@ import XCTest
 
 /// Контракты актуального трёхэкранного онбординга.
 final class CurrentOnboardingBuilderTests: XCTestCase {
+    func testDefaultOnboardingEnablesRecommendedCardsWithoutRequiringGoals() throws {
+        for strategy in StartStrategyType.allCases {
+            let input = StartOnboardingInput(
+                monthlyIncome: 120_000, capital: 400_000,
+                housingType: .rented, housingCost: 20_000,
+                hasCar: false, childrenCount: 0, petsCount: 0, strategy: strategy
+            )
+            let expected = Set(SystemCardCatalog.standard.recommendedDefinitions
+                .filter { $0.systemKey != .goal }.map(\.systemKey))
+            XCTAssertEqual(Set(input.selectedRecommendationKeys), expected)
+            XCTAssertTrue(input.goals.isEmpty)
+
+            let preview = StartOnboardingBuilder().buildPreview(input: input)
+            XCTAssertNil(preview.validationMessage)
+            let state = try OnboardingBudgetStateFactory().makeState(
+                from: preview, for: BudgetPeriod(year: 2026, month: 10)
+            )
+            XCTAssertEqual(state.wants.cards.map(\.kind), ExpenseCardKind.wantsCatalog)
+            XCTAssertTrue(state.wants.cards.allSatisfy { $0.isVisible && !$0.isRequired })
+            XCTAssertEqual(Set(state.essentials.cards.filter(\.isRequired).map(\.kind)), [.housing, .food])
+            XCTAssertTrue(state.finance.accounts.filter { $0.kind == .goal }.isEmpty)
+            XCTAssertEqual(state.domesticRemainingAmount, 400_000, accuracy: 0.01)
+        }
+    }
+
+    func testOnboardingPreservesMultipleNamedGoalsAlongsideDefaultCards() throws {
+        let goals = [StartGoalInput(name: "Apartment", targetAmount: 2_000_000),
+                     StartGoalInput(name: "Car", targetAmount: 750_000)]
+        let input = StartOnboardingInput(
+            monthlyIncome: 120_000, capital: 400_000,
+            housingType: .owned, housingCost: 10_000,
+            hasCar: true, childrenCount: 1, petsCount: 1, strategy: .balance,
+            goals: goals
+        )
+        let preview = StartOnboardingBuilder().buildPreview(input: input)
+        XCTAssertNil(preview.validationMessage)
+        let state = try OnboardingBudgetStateFactory().makeState(
+            from: preview, for: BudgetPeriod(year: 2026, month: 10)
+        )
+        let accounts = state.finance.accounts.filter { $0.kind == .goal }
+        XCTAssertEqual(accounts.map(\.id), goals.map(\.id))
+        XCTAssertEqual(accounts.map(\.name), goals.map(\.name))
+        XCTAssertEqual(accounts.compactMap(\.targetAmount), goals.map(\.targetAmount))
+        XCTAssertTrue(state.wants.cards.allSatisfy(\.isVisible))
+        XCTAssertEqual(state.domesticRemainingAmount, 400_000, accuracy: 0.01)
+        XCTAssertEqual(try JSONDecoder().decode(StartOnboardingInput.self,
+            from: JSONEncoder().encode(input)), input)
+    }
+
+    func testExplicitLegacyRecommendationsArePreservedWhenRebuildingSavedInput() throws {
+        let input = StartOnboardingInput(
+            monthlyIncome: 120_000, capital: 400_000,
+            housingType: .rented, housingCost: 20_000,
+            hasCar: false, childrenCount: 0, petsCount: 0, strategy: .balance,
+            selectedRecommendationKeys: [.shopping]
+        )
+        let restored = try JSONDecoder().decode(StartOnboardingInput.self,
+            from: JSONEncoder().encode(input))
+        XCTAssertEqual(restored.selectedRecommendationKeys, [.shopping])
+        XCTAssertEqual(restored.roundedForInitialFormation().selectedRecommendationKeys, [.shopping])
+    }
+
     func testStrategyCanBeRestoredFromItsCategoryDistribution() {
         for strategy in Smart_money.StartStrategyType.allCases {
             XCTAssertEqual(
@@ -96,7 +158,7 @@ final class CurrentOnboardingBuilderTests: XCTestCase {
         XCTAssertEqual(goalTemplate?.financeConfiguration?.fundingRule.priority, .medium)
         XCTAssertEqual(goalTemplate?.isActive, false)
         XCTAssertNil(goalTemplate?.financeConfiguration?.targetAmount)
-        XCTAssertEqual(activeGoal?.name, "Цель")
+        XCTAssertEqual(activeGoal?.name, SystemSubcategoryKey.goal.defaultName)
         XCTAssertEqual(activeGoal?.financeConfiguration?.targetAmount, 750_000)
         XCTAssertNotNil(activeGoal?.accountID)
     }

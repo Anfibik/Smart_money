@@ -11,13 +11,13 @@ struct EditSubcategorySheetView: View {
 
     let canSave: Bool
     let onSave: () async throws -> Void
+    let onHide: (() async throws -> Void)?
     let onDelete: (() async throws -> Void)?
     let onCancel: () -> Void
 
     @FocusState private var isNameFocused: Bool
     @State private var errorMessage: String?
     @State private var isSubmitting = false
-    @State private var isDeleteConfirmationPresented = false
 
 
     @ViewBuilder
@@ -38,10 +38,10 @@ struct EditSubcategorySheetView: View {
                     parametersSection
                 }
 
-                if onDelete != nil {
-                    deletionSection
+                if onHide != nil || onDelete != nil {
+                    actionsSection
                 } else if target.isRequired {
-                    Text("Эта карточка обязательна и всегда отображается в категории.")
+                    Text(AppLocalization.text("This card is required and always visible in its category."))
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
@@ -49,7 +49,7 @@ struct EditSubcategorySheetView: View {
             .padding(16)
         }
         .background(AppTheme.appBackground.ignoresSafeArea())
-        .navigationTitle("Настройка карточки")
+        .navigationTitle(AppLocalization.text("Card settings"))
         .navigationBarBackButtonHidden()
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -57,40 +57,17 @@ struct EditSubcategorySheetView: View {
                     Button { if isEmbeddedInNavigationStack { dismiss() } else { onCancel() } } label: {
                         Image(systemName: "chevron.left")
                     }
-                    .accessibilityLabel("Назад")
+                    .accessibilityLabel(AppLocalization.text("Back"))
             }
             ToolbarItemGroup(placement: .keyboard) {
                 Spacer()
-                Button("Готово", action: dismissKeyboard)
-            }
-        }
-        .confirmationDialog(
-            target.hidesInsteadOfDeletes ? "Скрыть карточку?" : "Удалить карточку?",
-            isPresented: $isDeleteConfirmationPresented,
-            titleVisibility: .visible
-        ) {
-            Button(target.hidesInsteadOfDeletes ? "Скрыть карточку" : "Удалить карточку", role: .destructive) {
-                Task {
-                    guard !isSubmitting else { return }
-                    isSubmitting = true
-                    defer { isSubmitting = false }
-                    do { try await onDelete?() }
-                    catch { errorMessage = "Не удалось сохранить изменения. Карточка не удалена." }
-                }
-            }
-            Button("Отмена", role: .cancel) {}
-        } message: {
-            if target.hidesInsteadOfDeletes {
-                Text("Карточку можно будет вернуть через кнопку «+». История расходов сохранится.")
-
-            } else {
-                Text("Карточка исчезнет из списка. Её история и прошлые отчёты сохранятся.")
+                Button(AppLocalization.text("Done"), action: dismissKeyboard)
             }
         }
         .disabled(isSubmitting)
         .interactiveDismissDisabled(isSubmitting)
-        .alert("Изменения не сохранены", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
-            Button("Понятно") { errorMessage = nil }
+        .alert(AppLocalization.text("Changes not saved"), isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
+            Button(AppLocalization.text("OK")) { errorMessage = nil }
         } message: { Text(errorMessage ?? "") }
         .onAppear {
             if editIconName.isEmpty {
@@ -105,31 +82,40 @@ struct EditSubcategorySheetView: View {
     }
 
     private var parametersSection: some View {
-        managementSection(title: "Параметры карточки", systemImage: "slider.horizontal.3") {
+        managementSection(title: AppLocalization.text("Card details"), systemImage: "slider.horizontal.3") {
             SubcategoryIconPickerView(selectedIconName: $editIconName)
-            TextField("Название", text: $editNameInput)
+            TextField(AppLocalization.text("Name"), text: $editNameInput)
                 .textFieldStyle(.roundedBorder)
                 .focused($isNameFocused)
-            Button("Сохранить параметры", action: saveParameters)
+            Button(AppLocalization.text("Save details"), action: saveParameters)
                 .buttonStyle(.bordered)
                 .disabled(!canSave)
         }
     }
 
-    private var deletionSection: some View {
-        managementSection(
-            title: target.hidesInsteadOfDeletes ? "Отображение" : "Удаление",
-            systemImage: target.hidesInsteadOfDeletes ? "eye.slash" : "trash"
-        ) {
-            Text(target.hidesInsteadOfDeletes
-                ? "Карточка исчезнет из категории, но её история и расходы сохранятся. Вернуть её можно через кнопку «+»."
-                : "Карточка будет архивирована. История и итоги прошлых месяцев сохранятся.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            Button(target.hidesInsteadOfDeletes ? "Скрыть карточку" : "Удалить карточку", role: .destructive) {
-                isDeleteConfirmationPresented = true
-            }
-            .buttonStyle(.bordered)
+    private var actionsSection: some View {
+        let hideAction: (() -> Void)? = onHide == nil ? nil : { hideCard() }
+        let deleteAction: (() -> Void)? = onDelete == nil ? nil : { deleteCard() }
+        return CardManagementActionsView(onHide: hideAction, onDelete: deleteAction)
+    }
+
+    private func hideCard() {
+        performAction(onHide, failureMessage: AppLocalization.text("Could not hide the card. Try again. No data was changed."))
+    }
+
+    private func deleteCard() {
+        performAction(onDelete, failureMessage: AppLocalization.text("Could not save changes. The card was not deleted."))
+    }
+
+    private func performAction(_ action: (() async throws -> Void)?, failureMessage: String) {
+        guard let action else { return }
+        dismissKeyboard()
+        Task {
+            guard !isSubmitting else { return }
+            isSubmitting = true
+            defer { isSubmitting = false }
+            do { try await action() }
+            catch { errorMessage = failureMessage }
         }
     }
 
@@ -158,7 +144,7 @@ struct EditSubcategorySheetView: View {
             do {
                 try await onSave()
                 if isEmbeddedInNavigationStack { dismiss() }
-            } catch { errorMessage = "Не удалось сохранить параметры. Введённые значения сохранены в форме." }
+            } catch { errorMessage = AppLocalization.text("Could not save settings. Your entries are still in the form.") }
         }
     }
 

@@ -125,7 +125,8 @@ struct OnboardingBudgetStateFactory {
             ExpenseCardState(
                 id: card.id, kind: try expenseKind(card.systemKey),
                 name: card.name, iconName: card.iconName,
-                isVisible: card.isVisible, isRequired: card.isRequired
+                isVisible: card.isVisible, isRequired: card.isRequired,
+                familyRole: card.familyRole
             )
         }
         if kind == .wants {

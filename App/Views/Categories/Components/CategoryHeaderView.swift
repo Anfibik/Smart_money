@@ -7,6 +7,10 @@ struct CategoryHeaderView: View {
     let isInteractive: Bool
     let onTap: () -> Void
 
+    var showsBudgetSummary: Bool {
+        categoryUsesSharedPool && !isExpanded
+    }
+
     var body: some View {
         Group {
             if isInteractive {
@@ -25,15 +29,22 @@ struct CategoryHeaderView: View {
             titleRow
 
             if categoryUsesSharedPool {
-                budgetSummary
+                VStack(spacing: 0) {
+                    CategorySummaryRevealLayout(progress: showsBudgetSummary ? 1 : 0) {
+                        budgetSummary
+                            .padding(.bottom, 8)
+                    }
+                    .clipped()
+                    .accessibilityHidden(!showsBudgetSummary)
 
-                CategoryBudgetIndicatorView(
-                    category: category,
-                    currencyCode: currencyCode,
-                    showsLegend: false,
-                    barHeight: 6
-                )
-                .accessibilityHidden(true)
+                    CategoryBudgetIndicatorView(
+                        category: category,
+                        currencyCode: currencyCode,
+                        showsLegend: false,
+                        barHeight: 6
+                    )
+                    .accessibilityHidden(true)
+                }
             }
         }
         .padding(.horizontal, 12)
@@ -84,16 +95,16 @@ struct CategoryHeaderView: View {
     private var budgetSummary: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             summaryAmount(
-                "Остаток", value: currency(category.remainingAmount),
+                AppLocalization.text("Remaining"), value: currency(category.remainingAmount),
                 color: categoryHasDeficit ? AppTheme.negative : AppTheme.primaryText.opacity(0.8),
                 alignment: .leading, fontSize: 12
             )
             summaryAmount(
-                "Потрачено", value: "−\(currency(category.monthlyExpenseAmount))",
+                AppLocalization.text("Spent"), value: currency(category.monthlyExpenseAmount),
                 color: AppTheme.warning, alignment: .center
             )
             summaryAmount(
-                "Бюджет", value: currency(category.allocatedAmount),
+                AppLocalization.text("Budget"), value: currency(category.allocatedAmount),
                 color: AppTheme.primaryText.opacity(0.8), alignment: .trailing, fontSize: 12
             )
         }
@@ -132,6 +143,36 @@ struct CategoryHeaderView: View {
 
     private var categoryUsesSharedPool: Bool {
         category.budgetBehavior == .sharedPool
+    }
+}
+
+/// Цифры сохраняют полную высоту, а нижняя граница их видимой области
+/// движется вместе с полосой. Нет независимого затухания или сжатия текста.
+struct CategorySummaryRevealLayout: Layout {
+    var progress: CGFloat
+
+    var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    func revealedHeight(for contentHeight: CGFloat) -> CGFloat {
+        max(0, contentHeight) * min(1, max(0, progress))
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let content = subviews.first else { return .zero }
+        let size = content.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
+        return CGSize(width: size.width, height: revealedHeight(for: size.height))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let content = subviews.first else { return }
+        let fullSize = content.sizeThatFits(ProposedViewSize(width: bounds.width, height: nil))
+        content.place(
+            at: bounds.origin, anchor: .topLeading,
+            proposal: ProposedViewSize(width: bounds.width, height: fullSize.height)
+        )
     }
 }
 

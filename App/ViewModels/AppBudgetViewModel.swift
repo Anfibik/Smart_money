@@ -7,6 +7,7 @@ enum AppBudgetViewModelError: Error, Equatable {
     case budgetNotLoaded
     case saveFailed
     case operationInProgress
+    case resetFailed
 }
 
 struct AppIncomeResult: Equatable {
@@ -51,7 +52,7 @@ final class AppBudgetViewModel: ObservableObject {
     /// monetary operation. A skipped/failed check is retried by the monitor.
     func refreshReportingMonth(now: Date = Date()) async throws {
         let period = BudgetPeriod(date: now)
-        guard let state, state.period.isBefore(period), !isSaving else { return }
+        guard let state, state.period.isBefore(period), !isSaving, loadStatus != .resetIncomplete else { return }
         try await performSavedAction(now: now) {
             try rolloverIfNeeded(to: period)
         }
@@ -61,6 +62,7 @@ final class AppBudgetViewModel: ObservableObject {
     /// serial writer confirms durability. Concurrent submissions are rejected.
     func performSavedAction(now: Date = Date(), _ action: () throws -> Void) async throws {
         guard !isSaving else { throw AppBudgetViewModelError.operationInProgress }
+        guard loadStatus != .resetIncomplete else { throw AppBudgetViewModelError.resetFailed }
         if let state, BudgetPeriod(date: now).isBefore(state.period) {
             throw CoreBudgetEngineError.dateBeforeBudgetPeriod
         }
@@ -81,17 +83,20 @@ final class AppBudgetViewModel: ObservableObject {
     func showOperationError(_ error: Error) {
         switch error {
         case CoreBudgetEngineError.dateBeforeBudgetPeriod:
-            operationError = "Дата телефона раньше месяца бюджета. Проверьте дату. Просмотр доступен, новые операции временно заблокированы."
+            operationError = AppLocalization.text("Your phone’s date is earlier than the budget month. Check the date. You can view data, but new transactions are temporarily blocked.")
         case AppBudgetHistoryError.closedMonth:
-            operationError = "Операции закрытого месяца нельзя отменять."
+            operationError = AppLocalization.text("Transactions from a closed month cannot be undone.")
         case CoreBudgetEngineError.invalidAmount, FinanceEngineError.invalidAmount:
-            operationError = "Введите положительную сумму не больше 1 000 000 000."
+            operationError = AppLocalization.format("Enter a positive amount up to %@.",
+                                                    AppCurrencyFormatter.numberString(BudgetInputLimit.maximumAmount))
         case FinanceEngineError.targetExceeded:
-            operationError = "Сумма превышает остаток до достижения выбранной цели."
+            operationError = AppLocalization.text("The amount exceeds what is needed to reach the selected goal.")
         case AppBudgetViewModelError.operationInProgress:
-            operationError = "Дождитесь сохранения предыдущей операции."
+            operationError = AppLocalization.text("Wait for the previous transaction to be saved.")
+        case AppBudgetViewModelError.resetFailed:
+            operationError = AppLocalization.text("Could not finish resetting data. Some files may have been deleted. Retry the reset before creating a new budget.")
         default:
-            operationError = "Не удалось сохранить изменения. Данные не изменены. Попробуйте ещё раз."
+            operationError = AppLocalization.text("Could not save changes. No data was changed. Try again.")
         }
     }
 
@@ -200,7 +205,7 @@ final class AppBudgetViewModel: ObservableObject {
                 kind: .income,
                 amount: categories.incomeAmount,
                 currencyCode: updated.currencyCode,
-                title: "Доход",
+                title: AppLocalization.text("Income"),
                 iconName: "plus.circle.fill",
                 incomeCategoryAllocations: incomeCategoryAllocations.isEmpty
                     ? nil
@@ -531,25 +536,39 @@ final class AppBudgetViewModel: ObservableObject {
         try commit(updated)
     }
 
-    func resetToInitialSystemState() {
-        guard !isSaving else { return }
-        (store as? AppBudgetStateClearing)?.clear()
+    @discardableResult
+    func resetToInitialSystemState() -> Bool {
+        guard !isSaving else {
+            showOperationError(AppBudgetViewModelError.operationInProgress)
+            return false
+        }
+        guard let clearingStore = store as? AppBudgetStateClearing else {
+            showOperationError(AppBudgetViewModelError.resetFailed)
+            return false
+        }
+        guard clearingStore.clear() else {
+            loadStatus = .resetIncomplete
+            showOperationError(AppBudgetViewModelError.resetFailed)
+            return false
+        }
         state = nil
         loadStatus = .missing
+        operationError = nil
+        return true
     }
 
     @discardableResult
     func discardUnrecoverableStoredData() -> Bool {
         switch loadStatus {
-        case .unsupportedSchema, .unrecoverable:
-            resetToInitialSystemState()
-            return true
+        case .unsupportedSchema, .unrecoverable, .resetIncomplete:
+            return resetToInitialSystemState()
         case .missing, .loaded, .recoveredFromBackup:
             return false
         }
     }
 
     private func commit(_ updatedState: AppBudgetState) throws {
+        guard loadStatus != .resetIncomplete else { throw AppBudgetViewModelError.resetFailed }
         if isPreparingAction {
             guard preparedState == nil else { throw AppBudgetViewModelError.operationInProgress }
             preparedState = updatedState

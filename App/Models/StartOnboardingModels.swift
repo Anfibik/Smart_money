@@ -3,9 +3,9 @@ import Foundation
 enum StartOnboardingStep: Int, Hashable {
     case finances = 1
     case strategy
-    case cards
+    case goals
 
-    static let steps: [StartOnboardingStep] = [.finances, .strategy, .cards]
+    static let steps: [StartOnboardingStep] = [.finances, .strategy, .goals]
 }
 
 enum SetupHousingType: String, Codable, CaseIterable, Hashable, Identifiable {
@@ -17,18 +17,18 @@ enum SetupHousingType: String, Codable, CaseIterable, Hashable, Identifiable {
     var title: String {
         switch self {
         case .rented:
-            return "Арендное"
+            return AppLocalization.text("Rented")
         case .owned:
-            return "Своё"
+            return AppLocalization.text("Owned")
         }
     }
 
     var costTitle: String {
         switch self {
         case .rented:
-            return "Аренда + налоги"
+            return AppLocalization.text("Rent + taxes")
         case .owned:
-            return "Налоги + обслуживание"
+            return AppLocalization.text("Taxes + maintenance")
         }
     }
 }
@@ -43,22 +43,22 @@ enum StartStrategyType: String, Codable, CaseIterable, Hashable, Identifiable {
     var title: String {
         switch self {
         case .stability:
-            return "Стабильность"
+            return AppLocalization.text("Stability")
         case .balance:
-            return "Баланс"
+            return AppLocalization.text("Balance")
         case .capitalGrowth:
-            return "Рост Капитала"
+            return AppLocalization.text("Capital growth")
         }
     }
 
     var summary: String {
         switch self {
         case .stability:
-            return "Упор на основные потребности и уверенность в завтрашнем дне."
+            return AppLocalization.text("Focus on basic needs and peace of mind for the future.")
         case .balance:
-            return "Сбалансированная стратегия для большей свободы в своих желаниях"
+            return AppLocalization.text("A balanced strategy with more room for the things you want")
         case .capitalGrowth:
-            return "Инвестиции, накопления, финансовая подушка, глобальные цели."
+            return AppLocalization.text("Investments, savings, an emergency fund, and major goals.")
         }
     }
 
@@ -101,6 +101,12 @@ enum StartStrategyType: String, Codable, CaseIterable, Hashable, Identifiable {
 }
 
 struct StartOnboardingInput: Codable, Hashable {
+    static var defaultRecommendationKeys: [SystemSubcategoryKey] {
+        SystemCardCatalog.standard.recommendedDefinitions
+            .map(\.systemKey)
+            .filter { $0 != .goal }
+    }
+
     let baseCurrency: BaseCurrencyType
     let monthlyIncome: Double
     let capital: Double
@@ -128,7 +134,7 @@ struct StartOnboardingInput: Codable, Hashable {
         childrenCount: Int,
         petsCount: Int,
         strategy: StartStrategyType,
-        selectedRecommendationKeys: [SystemSubcategoryKey] = [],
+        selectedRecommendationKeys: [SystemSubcategoryKey] = StartOnboardingInput.defaultRecommendationKeys,
         goalTargetAmount: Double = 0,
         goals: [StartGoalInput] = [],
         foreignCurrency: ForeignCurrencyType = .usd,
@@ -155,7 +161,7 @@ struct StartOnboardingInput: Codable, Hashable {
            normalizedGoalTargetAmount > 0 {
             self.goals = [StartGoalInput(
                 id: UUID(uuidString: "00000000-0000-0000-0000-000000000104")!,
-                name: "Цель",
+                name: AppLocalization.text("Goal"),
                 targetAmount: normalizedGoalTargetAmount
             )]
         } else {
@@ -241,6 +247,7 @@ struct StartSystemCardDescriptor: Identifiable, Hashable {
     let isRecommended: Bool
     let isActive: Bool
     let isVisible: Bool
+    var familyRole: FamilyCardRole? = nil
 
     var id: String {
         "\(categoryType.rawValue)::\(systemKey.rawValue)::\(accountID?.uuidString ?? "template")"

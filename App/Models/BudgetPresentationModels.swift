@@ -11,9 +11,9 @@ enum AddSubcategoryError: String, Error, Identifiable {
     var userMessage: String {
         switch self {
         case .invalidParameters:
-            return "Проверьте название карточки."
+            return AppLocalization.text("Check the card name.")
         case .categoryIsFixed:
-            return "Пользовательские карточки можно добавлять только в «Желаемые»."
+            return AppLocalization.text("Custom cards can only be added to Wants.")
         }
     }
 }

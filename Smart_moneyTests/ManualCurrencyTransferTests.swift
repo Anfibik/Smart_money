@@ -12,7 +12,9 @@ final class ManualCurrencyTransferTests: XCTestCase {
         XCTAssertEqual(Smart_money.AppCurrencyFormatter.symbol(for: "PLN"), "zł")
         XCTAssertEqual(Smart_money.AppCurrencyFormatter.symbol(for: "RUB"), "₽")
         XCTAssertEqual(
-            Smart_money.AppCurrencyFormatter.string(3_925, currencyCode: "CAD"),
+            Smart_money.AppCurrencyFormatter.string(3_925, currencyCode: "CAD", locale: Locale(identifier: "uk_UA"))
+                .replacingOccurrences(of: "\u{00A0}", with: " ")
+                .replacingOccurrences(of: "\u{202F}", with: " "),
             "3 925,00 C$"
         )
     }
@@ -128,7 +130,7 @@ final class ManualCurrencyTransferTests: XCTestCase {
         let rows = CardHistoryService().rows(from: vm.historyEntries, cardID: account.id)
         XCTAssertEqual(rows.first?.amount, -40)
         XCTAssertEqual(rows.first?.currencyCode, "USD")
-        XCTAssertEqual(rows.first?.title, "Извлечение")
+        XCTAssertEqual(rows.first?.title, AppLocalization.text("Withdrawal"))
         try vm.undoHistoryEntry(id: XCTUnwrap(vm.historyEntries.first?.id))
         XCTAssertEqual(vm.state, state)
     }

@@ -34,14 +34,14 @@ enum AppBudgetPresentationAdapter {
         )
     }
 
-    static func historyEvents(from state: AppBudgetState?) -> [BudgetHistoryEvent] {
+    static func historyEvents(from state: AppBudgetState?, language: AppLanguage = .current) -> [BudgetHistoryEvent] {
         guard let state else { return [] }
-        var events = state.history.map { historyEvent($0) }
+        var events = state.history.map { historyEvent($0, state: state, language: language) }
         if let initial = state.initialIncome {
             events.append(BudgetHistoryEvent(
                 id: initial.id, createdAt: initial.createdAt, type: .income,
                 amount: initial.amount, currencyCode: initial.currencyCode,
-                subcategoryNameSnapshot: "Доход при старте", iconNameSnapshot: "plus.circle.fill",
+                subcategoryNameSnapshot: AppLocalization.text("Initial income", language: language), iconNameSnapshot: "plus.circle.fill",
                 incomeCategoryAllocations: initial.allocations.map {
                     BudgetCategoryIncomeAllocation(categoryType: legacyCategoryType($0.category), amount: $0.amount)
                 }
@@ -50,9 +50,10 @@ enum AppBudgetPresentationAdapter {
         return events.sorted { $0.createdAt > $1.createdAt }
     }
 
-    static func historyEvent(_ entry: AppBudgetHistoryEntry) -> BudgetHistoryEvent {
+    static func historyEvent(_ entry: AppBudgetHistoryEntry, state: AppBudgetState? = nil,
+                             language: AppLanguage = .current) -> BudgetHistoryEvent {
         let operation = entry.operation
-        let presentation = historyPresentation(for: operation)
+        let presentation = historyPresentation(for: operation, language: language)
         return BudgetHistoryEvent(
             id: entry.id,
             createdAt: entry.createdAt,
@@ -60,9 +61,9 @@ enum AppBudgetPresentationAdapter {
             amount: operation.amount,
             currencyCode: operation.currencyCode,
             categoryType: presentation.categoryType,
-            categoryTitleSnapshot: presentation.categoryType?.title,
+            categoryTitleSnapshot: presentation.categoryType?.localizedName(language: language),
             subcategoryID: operation.cardID ?? operation.accountID,
-            subcategoryNameSnapshot: operation.title,
+            subcategoryNameSnapshot: historyTitle(for: operation, state: state, language: language),
             iconNameSnapshot: operation.iconName,
             counterpartyNameSnapshot: presentation.counterparty,
             incomeCategoryAllocations: (operation.incomeCategoryAllocations ?? []).map {
@@ -139,21 +140,22 @@ enum AppBudgetPresentationAdapter {
     private static func subcategory(_ card: ExpenseCardState) -> Subcategory {
         Subcategory(
             id: card.id,
-            name: card.name,
+            name: card.localizedName(),
             isSystem: card.kind != .custom,
             isRequired: card.isRequired,
             isVisible: card.isVisible,
             systemKey: systemKey(card.kind),
             iconName: card.iconName,
             moneyBehavior: .expenseTracker,
-            spentAmount: card.periodSpentAmount
+            spentAmount: card.periodSpentAmount,
+            familyRole: card.familyRole
         )
     }
 
     private static func subcategory(_ account: FinanceAccountState) -> Subcategory {
         Subcategory(
             id: account.id,
-            name: account.name,
+            name: account.localizedName(),
             isSystem: true,
             isRequired: [.emergencyFund, .currencySavings, .savings].contains(account.kind),
             isVisible: account.isVisible,
@@ -173,7 +175,7 @@ enum AppBudgetPresentationAdapter {
         let cards = category.cards.filter { !$0.isArchived }.map { card in
             SubcategoryAllocation(
                 id: card.id,
-                name: card.name,
+                name: card.localizedName(),
                 isSystem: card.kind != .custom,
                 isRequired: card.isRequired,
                 isVisible: card.isVisible,
@@ -215,7 +217,7 @@ enum AppBudgetPresentationAdapter {
             let expense = expensesByAccount[account.id, default: 0]
             return SubcategoryAllocation(
                 id: account.id,
-                name: account.name,
+                name: account.localizedName(),
                 isSystem: true,
                 isRequired: [.emergencyFund, .currencySavings, .savings].contains(account.kind),
                 isVisible: account.isVisible,
@@ -273,8 +275,38 @@ enum AppBudgetPresentationAdapter {
         }
     }
 
+    /// System titles follow the selected language even in older journals.
+    /// User-entered snapshots remain historical: do not replace them with a
+    /// card's current name after a rename or translate by matching its text.
+    private static func historyTitle(for operation: AppBudgetHistoryOperation,
+                                     state: AppBudgetState?, language: AppLanguage) -> String {
+        switch operation.kind {
+        case .income:
+            return AppLocalization.text("Income", language: language)
+        case .expense:
+            if let card = state?.essentials.cards.first(where: { $0.id == operation.cardID })
+                ?? state?.wants.cards.first(where: { $0.id == operation.cardID }), card.kind != .custom {
+                return card.localizedName(language: language)
+            }
+        case .emergencyFundDeposit, .emergencyFundWithdrawal:
+            return SystemSubcategoryKey.emergencyFund.localizedName(language: language)
+        case .currencyDeposit, .currencyWithdrawal, .currencySale:
+            return SystemSubcategoryKey.currency.localizedName(language: language)
+        case .savingsDeposit, .savingsWithdrawal, .savingsWithdrawalToFinance,
+             .savingsWithdrawalToExpenses, .savingsWithdrawalExternal:
+            return SystemSubcategoryKey.savings.localizedName(language: language)
+        case .goalDeposit, .goalWithdrawal, .goalCompletion:
+            return operation.title
+        case .financeExpense, .redistribution:
+            if let account = state?.finance.accounts.first(where: { $0.id == operation.accountID }), account.kind != .goal {
+                return account.localizedName(language: language)
+            }
+        }
+        return operation.title
+    }
+
     private static func historyPresentation(
-        for operation: AppBudgetHistoryOperation
+        for operation: AppBudgetHistoryOperation, language: AppLanguage
     ) -> (
         type: BudgetHistoryEventType,
         categoryType: ExpenseCategoryType?,
@@ -283,9 +315,9 @@ enum AppBudgetPresentationAdapter {
     ) {
         switch operation.kind {
         case .emergencyFundDeposit:
-            return (.income, .savings, "Ручное пополнение подушки", true)
+            return (.income, .savings, AppLocalization.text("Manual emergency fund deposit", language: language), true)
         case .emergencyFundWithdrawal:
-            return (.categoryReallocation, .savings, "Основные", false)
+            return (.categoryReallocation, .savings, AppLocalization.text("Needs", language: language), false)
         case .income:
             return (.income, nil, nil, true)
         case .expense:
@@ -298,7 +330,7 @@ enum AppBudgetPresentationAdapter {
         case .financeExpense:
             return (.expense, .savings, nil, true)
         case .redistribution:
-            return (.categoryReallocation, .savings, "Распределено по бюджету", false)
+            return (.categoryReallocation, .savings, AppLocalization.text("Allocated across the budget", language: language), false)
         case .currencyDeposit:
             return (.manualCardDeposit, .savings, nil, false)
         case .currencyWithdrawal:
@@ -312,19 +344,19 @@ enum AppBudgetPresentationAdapter {
             }
             return (.currencyConversion, .savings, received, false)
         case .goalDeposit:
-            return (.income, .savings, "Ручное пополнение цели", true)
+            return (.income, .savings, AppLocalization.text("Manual goal deposit", language: language), true)
         case .goalCompletion:
-            return (.expense, .savings, "Цель выполнена", true)
+            return (.expense, .savings, AppLocalization.text("Goal completed", language: language), true)
         case .savingsDeposit:
-            return (.income, .savings, "Ручное пополнение накоплений", true)
+            return (.income, .savings, AppLocalization.text("Manual savings deposit", language: language), true)
         case .goalWithdrawal, .savingsWithdrawal:
-            return (.categoryReallocation, .savings, "Извлечение", false)
+            return (.categoryReallocation, .savings, AppLocalization.text("Withdrawal", language: language), false)
         case .savingsWithdrawalToFinance:
-            return (.categoryReallocation, .savings, "Финансы", false)
+            return (.categoryReallocation, .savings, AppLocalization.text("Finances", language: language), false)
         case .savingsWithdrawalToExpenses:
-            return (.categoryReallocation, .savings, "Основные и Желаемые", false)
+            return (.categoryReallocation, .savings, AppLocalization.text("Needs and Wants", language: language), false)
         case .savingsWithdrawalExternal:
-            return (.expense, .savings, "Внешнее", true)
+            return (.expense, .savings, AppLocalization.text("External", language: language), true)
         }
     }
 
@@ -377,7 +409,7 @@ extension AppBudgetViewModel {
         case .missing: budgetStatus = .missing
         case .loaded: budgetStatus = .loaded
         case .recoveredFromBackup: budgetStatus = .recoveredFromBackup
-        case .unsupportedSchema, .unrecoverable: budgetStatus = .unrecoverable
+        case .unsupportedSchema, .unrecoverable, .resetIncomplete: budgetStatus = .unrecoverable
         }
         return StorageRecoveryReport(budgetState: budgetStatus, history: .loaded)
     }

@@ -12,7 +12,8 @@ struct CardHistoryRow: Identifiable, Equatable {
 /// суммы, для финансовых — изменение собственного баланса карты.
 struct CardHistoryService {
     func rows(from entries: [AppBudgetHistoryEntry], cardID: UUID,
-              now: Date = Date(), calendar: Calendar = .current) -> [CardHistoryRow] {
+              now: Date = Date(), calendar: Calendar = .current,
+              language: AppLanguage = .current) -> [CardHistoryRow] {
         guard let month = calendar.dateInterval(of: .month, for: now) else { return [] }
         return entries.compactMap { entry in
             guard entry.createdAt >= month.start, entry.createdAt < month.end else {
@@ -23,7 +24,7 @@ struct CardHistoryService {
                 return row(
                     entry: entry,
                     amount: -entry.operation.amount,
-                    title: "Расход"
+                    title: AppLocalization.text("Expense", language: language)
                 )
             }
             guard let delta = entry.undoDelta.financeBalanceAmounts.first(where: { $0.id == cardID }) else {
@@ -33,7 +34,7 @@ struct CardHistoryService {
             return row(
                 entry: entry,
                 amount: amount,
-                title: title(for: entry.operation.kind, amount: amount)
+                title: title(for: entry.operation.kind, amount: amount, language: language)
             )
         }.sorted { $0.createdAt > $1.createdAt }
     }
@@ -52,36 +53,36 @@ struct CardHistoryService {
         )
     }
 
-    private func title(for kind: AppBudgetHistoryKind, amount: Double) -> String {
+    private func title(for kind: AppBudgetHistoryKind, amount: Double, language: AppLanguage) -> String {
         switch kind {
         case .emergencyFundDeposit, .currencyDeposit:
-            return "Ручное пополнение"
+            return AppLocalization.text("Manual deposit", language: language)
         case .emergencyFundWithdrawal:
-            return "Извлечение в Основные"
+            return AppLocalization.text("Withdrawal to Needs", language: language)
         case .currencyWithdrawal:
-            return "Извлечение"
+            return AppLocalization.text("Withdrawal", language: language)
         case .currencySale:
-            return "Продажа валюты"
+            return AppLocalization.text("Currency sale", language: language)
         case .goalDeposit, .savingsDeposit:
-            return "Ручное пополнение"
+            return AppLocalization.text("Manual deposit", language: language)
         case .goalWithdrawal:
-            return amount < 0 ? "Извлечение" : "Пополнение из цели"
+            return amount < 0 ? AppLocalization.text("Withdrawal", language: language) : AppLocalization.text("Deposit from goal", language: language)
         case .goalCompletion:
-            return "Цель выполнена"
+            return AppLocalization.text("Goal completed", language: language)
         case .savingsWithdrawal:
-            return amount < 0 ? "Извлечение" : "Пополнение из накоплений"
+            return amount < 0 ? AppLocalization.text("Withdrawal", language: language) : AppLocalization.text("Deposit from savings", language: language)
         case .savingsWithdrawalToFinance:
-            return amount < 0 ? "Извлечение → Финансы" : "Пополнение из Накоплений"
+            return amount < 0 ? AppLocalization.text("Withdrawal → Finances", language: language) : AppLocalization.text("Deposit from Savings", language: language)
         case .savingsWithdrawalToExpenses:
-            return "Извлечение → Основные и Желаемые"
+            return AppLocalization.text("Withdrawal → Needs and Wants", language: language)
         case .savingsWithdrawalExternal:
-            return "Извлечение → Внешнее"
+            return AppLocalization.text("Withdrawal → External", language: language)
         case .redistribution:
-            return amount < 0 ? "Перевод из карточки" : "Перевод в карточку"
+            return amount < 0 ? AppLocalization.text("Transfer from card", language: language) : AppLocalization.text("Transfer to card", language: language)
         case .financeExpense, .expense:
-            return "Расход"
+            return AppLocalization.text("Expense", language: language)
         case .income:
-            return "Автоматическое пополнение"
+            return AppLocalization.text("Automatic deposit", language: language)
         }
     }
 }

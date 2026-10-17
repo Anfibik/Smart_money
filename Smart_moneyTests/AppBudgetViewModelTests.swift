@@ -59,7 +59,56 @@ final class AppBudgetViewModelTests: XCTestCase {
         }
         XCTAssertEqual(model.state, before)
         XCTAssertEqual(model.state, store.state)
-        XCTAssertEqual(AddSubcategoryError.invalidParameters.userMessage, "Проверьте название карточки.")
+        XCTAssertEqual(AddSubcategoryError.invalidParameters.userMessage, AppLocalization.text("Check the card name."))
+    }
+
+    func testCustomCardCanBeHiddenRestoredAndStillDeletedWithoutChangingReports() throws {
+        var initial = makeTestBudgetState()
+        initial.period = BudgetPeriod(date: Date())
+        initial.wants.availableAmount = 1_000
+        let model = AppBudgetViewModel(store: BudgetTestStore(state: initial))
+        let id = try model.addCustomSubcategory(categoryType: .wants, name: "Reading", iconName: "book.fill")
+        let otherID = try model.addCustomSubcategory(categoryType: .wants, name: "Other", iconName: "star")
+        try model.moveCard(id, to: otherID, in: .wants)
+        try model.registerExpense(category: .wants, cardID: id, amount: 250, for: initial.period)
+        let before = try XCTUnwrap(model.state)
+        try model.setExpenseCardVisibility(false, cardID: id, in: .wants)
+        let hidden = try XCTUnwrap(model.state)
+        XCTAssertFalse(hidden.wants.cards.first { $0.id == id }?.isArchived ?? true)
+        XCTAssertTrue(model.expenseCards(in: .wants, visible: false).contains { $0.id == id })
+        XCTAssertEqual(hidden.wants.cards.first { $0.id == id }?.periodSpentAmount, 250)
+        XCTAssertEqual(hidden.domesticRemainingAmount, before.domesticRemainingAmount)
+        XCTAssertEqual(hidden.periodSpentAmount, before.periodSpentAmount)
+        XCTAssertEqual(hidden.cardDisplayOrder, before.cardDisplayOrder)
+        XCTAssertEqual(hidden.history, before.history)
+
+        let decoded = try JSONDecoder().decode(AppBudgetState.self, from: JSONEncoder().encode(hidden))
+        let restored = AppBudgetViewModel(store: BudgetTestStore(state: decoded))
+        XCTAssertTrue(restored.expenseCards(in: .wants, visible: false).contains { $0.id == id })
+        try restored.setExpenseCardVisibility(true, cardID: id, in: .wants)
+        XCTAssertEqual(restored.state, before)
+        try restored.removeExpenseCard(category: .wants, id: id)
+        XCTAssertTrue(restored.state?.wants.cards.first { $0.id == id }?.isArchived == true)
+        XCTAssertFalse(restored.expenseCards(in: .wants, visible: false).contains { $0.id == id })
+        XCTAssertEqual(restored.state?.history, before.history)
+        XCTAssertEqual(restored.state?.periodSpentAmount, 250)
+    }
+
+    func testCustomCardHideAndRestoreFailuresKeepTheSavedVisibility() throws {
+        let store = MemoryStore()
+        store.loadResult = .init(state: makeTestBudgetState(), status: .loaded)
+        let model = AppBudgetViewModel(store: store)
+        let id = try model.addCustomSubcategory(categoryType: .wants, name: "Reading", iconName: "book.fill")
+        let before = model.state
+        store.acceptsWrites = false
+        XCTAssertThrowsError(try model.setExpenseCardVisibility(false, cardID: id, in: .wants))
+        XCTAssertEqual(model.state, before)
+        store.acceptsWrites = true
+        try model.setExpenseCardVisibility(false, cardID: id, in: .wants)
+        let hidden = model.state
+        store.acceptsWrites = false
+        XCTAssertThrowsError(try model.setExpenseCardVisibility(true, cardID: id, in: .wants))
+        XCTAssertEqual(model.state, hidden)
     }
 
     func testActiveMonitorCrossesMidnightWithoutUserOperationAndSavesOnlyOnce() async throws {
@@ -157,7 +206,7 @@ final class AppBudgetViewModelTests: XCTestCase {
         XCTAssertEqual(reloaded.loadStatus, .loaded)
         XCTAssertEqual(reloaded.historyEntries.count, 1)
         XCTAssertEqual(reloaded.historyEntries.first?.operation.kind, .expense)
-        XCTAssertEqual(reloaded.historyEntries.first?.operation.title, "Проживание")
+        XCTAssertEqual(reloaded.historyEntries.first?.operation.title, housing.name)
         XCTAssertFalse(reloaded.state?.essentials.cards.first { $0.id == health.id }?.isVisible ?? true)
     }
 
@@ -216,7 +265,7 @@ final class AppBudgetViewModelTests: XCTestCase {
 
     func testExistingAndUnreadableBudgetsCannotBeOverwrittenByOnboarding() throws {
         let saved = try OnboardingBudgetStateFactory().makeState(from: makePreview(), for: period)
-        for status in [AppBudgetStateLoadStatus.loaded, .recoveredFromBackup, .unsupportedSchema(found: 99), .unrecoverable] {
+        for status in [AppBudgetStateLoadStatus.loaded, .recoveredFromBackup, .unsupportedSchema(found: 99), .unrecoverable, .resetIncomplete] {
             let store = MemoryStore()
             store.loadResult = AppBudgetStateLoadResult(
                 state: status == .loaded || status == .recoveredFromBackup ? saved : nil,
@@ -797,9 +846,9 @@ final class AppBudgetViewModelTests: XCTestCase {
             now: now
         )
         XCTAssertEqual(goalRows.first?.amount, -40)
-        XCTAssertEqual(goalRows.first?.title, "Извлечение")
+        XCTAssertEqual(goalRows.first?.title, AppLocalization.text("Withdrawal"))
         XCTAssertEqual(savingsRows.first?.amount, 40)
-        XCTAssertEqual(savingsRows.first?.title, "Пополнение из цели")
+        XCTAssertEqual(savingsRows.first?.title, AppLocalization.text("Deposit from goal"))
         try viewModel.undoHistoryEntry(id: changed.history[0].id, now: now)
         XCTAssertEqual(viewModel.state, initial)
     }
@@ -1013,10 +1062,10 @@ final class AppBudgetViewModelTests: XCTestCase {
             now: now
         )
         XCTAssertEqual(rows.map(\.title), [
-            "Извлечение → Внешнее",
-            "Извлечение → Основные и Желаемые",
-            "Извлечение → Финансы"
-        ])
+            "Withdrawal → External",
+            "Withdrawal → Needs and Wants",
+            "Withdrawal → Finances"
+        ].map { AppLocalization.text($0) })
         XCTAssertEqual(state.periodExternalFinanceExpenseAmount, 10)
         XCTAssertEqual(state.periodSpentAmount, 10)
         let statistics = BudgetStatisticsService().buildSummary(
@@ -1080,6 +1129,18 @@ final class AppBudgetViewModelTests: XCTestCase {
         let latestID = try XCTUnwrap(viewModel.historyEntries.first?.id)
         try viewModel.undoHistoryEntry(id: latestID, now: now)
         XCTAssertEqual(viewModel.state?.periodIncomeAmount, 30)
+    }
+
+    func testResetCannotSucceedIfStoreDoesNotSupportDeletion() {
+        let store = MemoryStore()
+        let state = makeTestBudgetState()
+        store.loadResult = .init(state: state, status: .loaded)
+        let model = AppBudgetViewModel(store: store)
+        XCTAssertFalse(model.resetToInitialSystemState())
+        XCTAssertEqual(model.state, state)
+        XCTAssertEqual(model.loadStatus, .loaded)
+        XCTAssertFalse(model.needsOnboarding)
+        XCTAssertNotNil(model.operationError)
     }
 
     private func makePreview(

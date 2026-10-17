@@ -63,11 +63,20 @@ final class HistoryAndStatisticsViewModel: ObservableObject {
         guard let nearest = months.min(by: {
             abs($0.month - preferredMonth) < abs($1.month - preferredMonth)
         }) else { return }
-        selectCalendarMonth(nearest)
+        isAdjustingSelection = true
+        selectedMonth = nearest
+        selectedYear = year
+        isAdjustingSelection = false
+        refreshOutputs()
     }
 
     func selectCalendarMonth(_ month: HistoryMonthOption) {
         guard availableMonths.contains(month), month != selectedMonth else { return }
+        if periodMode == .year {
+            guard month.year == selectedYear else { return }
+            selectedMonth = month
+            return
+        }
         isAdjustingSelection = true
         selectedMonth = month
         selectedYear = month.year
@@ -80,7 +89,7 @@ final class HistoryAndStatisticsViewModel: ObservableObject {
         appBudgetViewModel: AppBudgetViewModel,
         statisticsService: BudgetStatisticsService? = nil,
         calendar: Calendar = .current,
-        locale: Locale = .current
+        locale: Locale = AppLocale.dates
     ) {
         self.statisticsService = statisticsService ?? BudgetStatisticsService(calendar: calendar)
         self.calendar = calendar
@@ -170,12 +179,7 @@ final class HistoryAndStatisticsViewModel: ObservableObject {
     }
 
     private func daySectionTitle(for date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = locale
-        formatter.calendar = calendar
-        formatter.doesRelativeDateFormatting = true
-        formatter.dateStyle = .long
-        formatter.timeStyle = .none
-        return formatter.string(from: date).capitalized
+        AppDateFormatter.string(date, style: .day, locale: locale, calendar: calendar)
+            .capitalized(with: locale)
     }
 }

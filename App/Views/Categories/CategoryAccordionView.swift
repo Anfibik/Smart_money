@@ -62,14 +62,26 @@ struct CategoryAccordionView: View {
     }
 
     private func editor(_ target: EditSubcategoryTarget, embedded: Bool) -> some View {
+        var hiding: (() async throws -> Void)?
         var removal: (() async throws -> Void)?
         if !target.isRequired {
-            removal = {
-            try await financeViewModel.performSavedAction {
-                try financeViewModel.removeExpenseCard(category: shared(target.categoryType), id: target.subcategoryID)
+            hiding = {
+                try await financeViewModel.performSavedAction {
+                    try financeViewModel.setExpenseCardVisibility(
+                        false, cardID: target.subcategoryID, in: shared(target.categoryType)
+                    )
+                }
+                expenseTarget = nil
+                editSubcategoryTarget = nil
             }
-            expenseTarget = nil
-            editSubcategoryTarget = nil
+        }
+        if !target.isRequired && !target.isSystem {
+            removal = {
+                try await financeViewModel.performSavedAction {
+                    try financeViewModel.removeExpenseCard(category: shared(target.categoryType), id: target.subcategoryID)
+                }
+                expenseTarget = nil
+                editSubcategoryTarget = nil
             }
         }
         return EditSubcategorySheetView(target: target, isEmbeddedInNavigationStack: embedded,
@@ -82,7 +94,7 @@ struct CategoryAccordionView: View {
                 }
                 if !embedded { editSubcategoryTarget = nil }
             },
-            onDelete: removal,
+            onHide: hiding, onDelete: removal,
             onCancel: { editSubcategoryTarget = nil })
     }
 
@@ -127,12 +139,14 @@ struct CategoryAccordionView: View {
                         },
                         orderedCardIDs: financeViewModel.orderedCardIDs(in: category.type),
                         onMoveCard: { source, destination in
-                            Task {
-                                do {
-                                    try await financeViewModel.performSavedAction {
-                                        try financeViewModel.moveCard(source, to: destination, in: category.type)
-                                    }
-                                } catch { financeViewModel.showOperationError(error) }
+                            do {
+                                try await financeViewModel.performSavedAction {
+                                    try financeViewModel.moveCard(source, to: destination, in: category.type)
+                                }
+                                return true
+                            } catch {
+                                financeViewModel.showOperationError(error)
+                                return false
                             }
                         },
                         onAddTap: {
@@ -245,10 +259,6 @@ struct EditSubcategoryTarget: Identifiable {
 
     var isSharedExpenseTracker: Bool {
         budgetBehavior == .sharedPool && moneyBehavior == .expenseTracker
-    }
-
-    var hidesInsteadOfDeletes: Bool {
-        budgetBehavior == .sharedPool && !isRequired && isSystem
     }
 
     var id: UUID { subcategoryID }

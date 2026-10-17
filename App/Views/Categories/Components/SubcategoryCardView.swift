@@ -5,14 +5,24 @@ struct SubcategoryCardView: View {
     let currencyCode: String
     let amountStatus: CardAmountIndicator.Status
     let onTap: () -> Void
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ScaledMetric(relativeTo: .caption) private var minimumHeight = CategoryCardLayout.minimumHeight
+    @ScaledMetric(relativeTo: .caption) private var iconSize: CGFloat = 24
 
     var body: some View {
         VStack(spacing: 0) {
-            Text(subcategory.name)
+            Group {
+                if dynamicTypeSize.isAccessibilitySize {
+                    Text(subcategory.name).fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text(subcategory.name)
+                        .lineLimit(2, reservesSpace: true)
+                        .minimumScaleFactor(0.7)
+                }
+            }
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(titleColor)
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
+                .multilineTextAlignment(.center)
                 .allowsTightening(true)
                 .frame(maxWidth: .infinity, alignment: .center)
                 .padding(.top, 6)
@@ -20,7 +30,7 @@ struct SubcategoryCardView: View {
             Spacer(minLength: 4)
 
             Image(systemName: subcategory.iconName)
-                .font(.system(size: 24, weight: .medium))
+                .font(.system(size: iconSize, weight: .medium))
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .center)
 
@@ -30,7 +40,7 @@ struct SubcategoryCardView: View {
                 .padding(.bottom, 5)
         }
         .padding(.horizontal, 6)
-        .frame(maxWidth: .infinity, minHeight: 96, maxHeight: 96, alignment: .topLeading)
+        .frame(maxWidth: .infinity, minHeight: minimumHeight, alignment: .topLeading)
         .background(AppTheme.cardBackground)
         .clipShape(RoundedRectangle(cornerRadius: 10))
         .overlay {
@@ -53,7 +63,7 @@ struct SubcategoryCardView: View {
             .minimumScaleFactor(0.55)
             .allowsTightening(true)
             .frame(maxWidth: .infinity, alignment: .center)
-            .accessibilityLabel("\(subcategory.moneyBehavior == .expenseTracker ? "Потрачено" : "Баланс") \(currencyString(compactAmountValue))")
+            .accessibilityLabel("\(subcategory.moneyBehavior == .expenseTracker ? AppLocalization.text("Spent") : AppLocalization.text("Balance")) \(currencyString(compactAmountValue))")
     }
 
     private var amountColor: Color {
@@ -84,5 +94,14 @@ struct SubcategoryCardView: View {
 
     private func currencyString(_ value: Double) -> String {
         AppCurrencyFormatter.string(value, currencyCode: currencyCode)
+    }
+}
+
+enum CategoryCardLayout {
+    static let minimumHeight: CGFloat = 110
+
+    static func columnCount(for size: DynamicTypeSize) -> Int {
+        if size.isAccessibilitySize { return 1 }
+        return size >= .xxLarge ? 2 : 3
     }
 }

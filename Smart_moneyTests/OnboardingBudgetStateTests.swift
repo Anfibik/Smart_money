@@ -325,10 +325,7 @@ final class OnboardingBudgetStateTests: XCTestCase {
 
         let state = try factory.makeState(from: preview, for: period)
         XCTAssertEqual(state.currencyCode, "BYN")
-        XCTAssertEqual(
-            AppCurrencyFormatter.string(state.essentials.availableAmount, currencyCode: state.currencyCode).suffix(2),
-            "Br"
-        )
+        XCTAssertTrue(AppCurrencyFormatter.string(state.essentials.availableAmount, currencyCode: state.currencyCode).contains("Br"))
     }
 
     func testMultipleNamedGoalsKeepIdentityAndSavingsIsAlwaysPresent() throws {

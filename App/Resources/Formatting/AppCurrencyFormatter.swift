@@ -30,22 +30,35 @@ enum AppCurrencyFormatter {
         }
     }
 
-    static func string(_ value: Double, currencyCode: String) -> String {
-        if BaseCurrencyType(rawValue: currencyCode) != nil {
-            return "\(decimalString(value)) \(symbol(for: currencyCode))"
-        }
-
-        return value.formatted(.currency(code: currencyCode))
-    }
-
-    private static func decimalString(_ value: Double) -> String {
+    static func string(_ value: Double, currencyCode: String, locale: Locale = AppLocale.numbers) -> String {
         let formatter = NumberFormatter()
-        formatter.locale = Locale(identifier: "uk_UA")
-        formatter.numberStyle = .decimal
+        formatter.locale = locale
+        formatter.numberStyle = .currency
+        formatter.currencyCode = currencyCode
+        formatter.currencySymbol = symbol(for: currencyCode)
+        // Preserve the ledger's two-decimal precision, including JPY.
         formatter.minimumFractionDigits = 2
         formatter.maximumFractionDigits = 2
-        formatter.groupingSeparator = " "
-        formatter.decimalSeparator = ","
-        return formatter.string(from: NSNumber(value: value)) ?? String(format: "%.2f", value)
+        guard value.isFinite else { return "—" }
+        return formatter.string(from: NSNumber(value: value == 0 ? 0 : value)) ?? "—"
+    }
+
+    static func numberString(_ value: Double, fractionDigits: Int = 0, locale: Locale = AppLocale.numbers) -> String {
+        let formatter = NumberFormatter()
+        formatter.locale = locale
+        formatter.numberStyle = .decimal
+        formatter.minimumFractionDigits = fractionDigits
+        formatter.maximumFractionDigits = fractionDigits
+        guard value.isFinite else { return "—" }
+        return formatter.string(from: NSNumber(value: value)) ?? "—"
+    }
+
+    static func percentString(_ value: Double, locale: Locale = AppLocale.numbers) -> String {
+        let formatter = NumberFormatter()
+        formatter.locale = locale
+        formatter.numberStyle = .percent
+        formatter.minimumFractionDigits = 2
+        formatter.maximumFractionDigits = 2
+        return formatter.string(from: NSNumber(value: value / 100)) ?? "—"
     }
 }

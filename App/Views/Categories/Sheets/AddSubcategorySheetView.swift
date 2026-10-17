@@ -13,7 +13,7 @@ struct AddSubcategorySheetView: View {
             Form {
                 let hidden = model.expenseCards(in: category, visible: false)
                 if !hidden.isEmpty {
-                    Section("Скрытые карточки") {
+                    Section(AppLocalization.text("Hidden cards")) {
                         ForEach(hidden) { card in
                             Button {
                                 Task {
@@ -23,15 +23,15 @@ struct AddSubcategorySheetView: View {
                                         }
                                     } catch { model.showOperationError(error) }
                                 }
-                            } label: { Label(card.name, systemImage: card.iconName) }
+                            } label: { Label(card.localizedName(), systemImage: card.iconName) }
                         }
                     }
                 }
                 if target.allowsCustomCardCreation {
-                    Section("Новая карточка") {
-                        TextField("Название", text: $name)
+                    Section(AppLocalization.text("New card")) {
+                        TextField(AppLocalization.text("Name"), text: $name)
                         SubcategoryIconPickerView(selectedIconName: $icon)
-                        Button("Добавить карточку") {
+                        Button(AppLocalization.text("Add a card")) {
                             Task {
                                 do {
                                     try await model.performSavedAction {
@@ -45,10 +45,10 @@ struct AddSubcategorySheetView: View {
                     }
                 }
             }
-            .navigationTitle(target.allowsCustomCardCreation ? "Карточки" : "Скрытые карточки")
+            .navigationTitle(target.allowsCustomCardCreation ? AppLocalization.text("Cards") : AppLocalization.text("Hidden cards"))
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Назад") { dismiss() }
+                    Button(AppLocalization.text("Back")) { dismiss() }
                 }
             }
         }
@@ -66,14 +66,14 @@ struct SubcategoryIconPickerView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Значок")
+            Text(AppLocalization.text("Card icon"))
                 .font(.subheadline.weight(.semibold))
 
             Button {
                 isPickerPresented = true
             } label: {
                 HStack(spacing: 8) {
-                    Text("Иконка")
+                    Text(AppLocalization.text("Icon"))
                         .font(.body)
 
                     Spacer(minLength: 8)
@@ -134,11 +134,11 @@ private struct SubcategoryIconPickerSheetView: View {
                 }
                 .padding()
             }
-            .navigationTitle("Выбор иконки")
+            .navigationTitle(AppLocalization.text("Choose an icon"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Закрыть") {
+                    Button(AppLocalization.text("Close")) {
                         isPresented = false
                     }
                 }

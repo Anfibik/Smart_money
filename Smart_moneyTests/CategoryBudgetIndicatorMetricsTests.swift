@@ -1,16 +1,46 @@
 import XCTest
 @testable import Smart_money
 
+@MainActor
+final class CategoryHeaderPresentationTests: XCTestCase {
+    func testSummaryRevealKeepsItsClipBoundaryWithinContentDuringSpringAnimation() {
+        for height in [0.0, 36, 64] {
+            for progress in [-0.1, 0, 0.25, 0.5, 0.75, 1, 1.1] {
+                let layout = CategorySummaryRevealLayout(progress: progress)
+                let visibleHeight = layout.revealedHeight(for: height)
+                XCTAssertEqual(visibleHeight, height * min(1, max(0, progress)), accuracy: 0.001)
+                XCTAssertGreaterThanOrEqual(visibleHeight, 0)
+                XCTAssertLessThanOrEqual(visibleHeight, height)
+            }
+        }
+    }
+
+    func testBudgetNumbersAppearOnlyInCollapsedExpenseCategories() {
+        let state = makeTestBudgetState()
+        let categories = AppBudgetPresentationAdapter.distribution(from: state).categoryAllocations
+        for category in categories {
+            for isExpanded in [false, true] {
+                let header = CategoryHeaderView(
+                    category: category, currencyCode: state.currencyCode,
+                    isExpanded: isExpanded, isInteractive: true, onTap: {}
+                )
+                XCTAssertEqual(header.showsBudgetSummary, category.type != .savings && !isExpanded)
+            }
+        }
+    }
+}
+
 final class CardAmountIndicatorTests: XCTestCase {
-    func testExpenseCardColorsUseGreenZeroYellowSpendingAndOrangeWarning() {
-        XCTAssertEqual(AppTheme.cardAmountColor(status: .zero, behavior: .expenseTracker), AppTheme.positive)
+    func testExpenseCardColorsUseNeutralZeroYellowSpendingAndOrangeWarning() {
+        XCTAssertEqual(AppTheme.cardAmountColor(status: .zero, behavior: .expenseTracker), AppTheme.primaryText.opacity(0.55))
         XCTAssertEqual(AppTheme.cardAmountColor(status: .positive, behavior: .expenseTracker), AppTheme.yellow)
         XCTAssertEqual(AppTheme.cardAmountColor(status: .warning, behavior: .expenseTracker), AppTheme.warning)
     }
 
-    func testFinanceBalancesRemainGreenIncludingZero() {
-        XCTAssertEqual(AppTheme.cardAmountColor(status: .zero, behavior: .financeAccount), AppTheme.positive)
+    func testFinanceBalancesUseNeutralZeroAndKeepPositiveBalancesGreen() {
+        XCTAssertEqual(AppTheme.cardAmountColor(status: .zero, behavior: .financeAccount), AppTheme.primaryText.opacity(0.55))
         XCTAssertEqual(AppTheme.cardAmountColor(status: .positive, behavior: .financeAccount), AppTheme.positive)
+        XCTAssertEqual(AppTheme.cardAmountColor(status: .warning, behavior: .financeAccount), AppTheme.warning)
     }
 
     func testPresentationUsesFullBudgetDespiteOtherSpendingAndOverdraft() throws {

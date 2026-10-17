@@ -143,9 +143,9 @@ struct BudgetSettings: Codable, Hashable {
     ) -> Subcategory {
         let definition = SystemCardCatalog.standard.definition(for: systemKey)
         return Subcategory(
-            name: systemKey == .housing
-                ? "Проживание"
-                : (systemKey == .children ? "Семья" : definition.name),
+            name: systemKey == .children
+                ? FamilyCardRole.family.localizedName()
+                : definition.name,
             isSystem: true,
             isVisible: isVisible,
             systemKey: systemKey,
@@ -153,7 +153,8 @@ struct BudgetSettings: Codable, Hashable {
             financeConfiguration: definition.financeConfiguration,
             moneyBehavior: definition.categoryType.defaultCardMoneyBehavior(
                 systemKey: systemKey
-            )
+            ),
+            familyRole: systemKey == .children ? .family : nil
         )
     }
 }

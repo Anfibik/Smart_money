@@ -3,12 +3,6 @@ import SwiftUI
 struct HistoryAndStatisticsView: View {
     @StateObject private var viewModel: HistoryAndStatisticsViewModel
     @State private var expandedHistoryDays: Set<Date> = []
-    @ScaledMetric(relativeTo: .body) private var summaryCardHeight: CGFloat = 128
-
-    private let summaryColumns = [
-        GridItem(.flexible(), spacing: 12),
-        GridItem(.flexible(), spacing: 12)
-    ]
 
     init(budgetViewModel: AppBudgetViewModel) {
         _viewModel = StateObject(
@@ -26,9 +20,17 @@ struct HistoryAndStatisticsView: View {
             .padding()
         }
         .background(AppTheme.appBackground.ignoresSafeArea())
-        .navigationTitle("Статистика")
+        .navigationTitle(AppLocalization.text("Statistics"))
         .navigationBarTitleDisplayMode(.inline)
         .onChange(of: viewModel.selectedMonth) { _, _ in
+            if viewModel.periodMode == .month {
+                expandedHistoryDays.removeAll()
+            }
+        }
+        .onChange(of: viewModel.periodMode) { _, _ in
+            expandedHistoryDays.removeAll()
+        }
+        .onChange(of: viewModel.selectedYear) { _, _ in
             expandedHistoryDays.removeAll()
         }
     }
@@ -38,10 +40,10 @@ struct HistoryAndStatisticsView: View {
             StatisticsPeriodScrollRow(
                 values: viewModel.availableYears.sorted(),
                 selection: Binding(
-                    get: { viewModel.selectedMonth?.year },
+                    get: { viewModel.selectedYear },
                     set: { if let year = $0 { viewModel.selectCalendarYear(year) } }
                 ),
-                accessibilityTitle: "Год",
+                accessibilityTitle: AppLocalization.text("Year"),
                 title: { String($0) }
             )
             Divider().overlay(AppTheme.mutedIcon.opacity(0.2))
@@ -55,11 +57,9 @@ struct HistoryAndStatisticsView: View {
                         }
                     }
                 ),
-                accessibilityTitle: "Месяц",
+                accessibilityTitle: AppLocalization.text("Month"),
                 title: { month in
-                    let formatter = DateFormatter()
-                    formatter.locale = Locale(identifier: "ru_RU")
-                    return formatter.standaloneMonthSymbols[month - 1].capitalized
+                    AppDateFormatter.monthName(month)
                 }
             )
             .id(viewModel.selectedMonth?.year)
@@ -71,33 +71,50 @@ struct HistoryAndStatisticsView: View {
 
     private var summaryGrid: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Результаты месяца")
-                .font(.headline)
+            HStack {
+                Text(viewModel.periodMode == .year
+                     ? AppLocalization.text("Yearly results")
+                     : AppLocalization.text("Monthly results"))
+                    .font(.headline)
+                Spacer()
+                if viewModel.periodMode == .year, let year = viewModel.selectedYear {
+                    Text(String(year))
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(AppTheme.secondaryText)
+                }
+            }
 
-            LazyVGrid(columns: summaryColumns, spacing: 12) {
+            Picker(AppLocalization.text("Statistics"), selection: $viewModel.periodMode) {
+                Text(AppLocalization.text("Month")).tag(HistoryPeriodMode.month)
+                Text(AppLocalization.text("Year")).tag(HistoryPeriodMode.year)
+            }
+            .pickerStyle(.segmented)
+            .accessibilityIdentifier("statistics.resultsPeriod")
+
+            StatisticsSummaryGrid {
                 summaryCard(
-                    title: "Доходы",
+                    title: AppLocalization.text("Income transactions"),
                     value: currency(viewModel.summary.totalIncome),
                     tint: AppTheme.positive,
-                    footnote: "\(viewModel.summary.incomeOperationsCount) операций"
+                    footnote: AppLocalization.format("Transactions: %@", String(viewModel.summary.incomeOperationsCount))
                 )
                 summaryCard(
-                    title: "Расходы",
+                    title: AppLocalization.text("Expenses"),
                     value: currency(viewModel.summary.totalExpense),
                     tint: AppTheme.negative,
-                    footnote: "\(viewModel.summary.expenseOperationsCount) операций"
+                    footnote: AppLocalization.format("Transactions: %@", String(viewModel.summary.expenseOperationsCount))
                 )
                 summaryCard(
-                    title: "Результат",
+                    title: AppLocalization.text("Result"),
                     value: currency(viewModel.summary.netResult),
                     tint: viewModel.summary.netResult >= 0 ? AppTheme.info : AppTheme.warning,
-                    footnote: "Доходы минус расходы"
+                    footnote: AppLocalization.text("Income minus expenses")
                 )
                 summaryCard(
-                    title: "Операции",
+                    title: AppLocalization.text("Transactions"),
                     value: "\(viewModel.summary.operationCount)",
                     tint: .secondary,
-                    footnote: "Переводов: \(viewModel.summary.transferOperationsCount)"
+                    footnote: AppLocalization.format("Transfers: %@", String(viewModel.summary.transferOperationsCount))
                 )
             }
 
@@ -110,7 +127,7 @@ struct HistoryAndStatisticsView: View {
 
     private var historyCard: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("История")
+            Text(AppLocalization.text("History"))
                 .font(.headline)
 
             ScrollView(.horizontal, showsIndicators: false) {
@@ -138,7 +155,7 @@ struct HistoryAndStatisticsView: View {
             }
 
             if viewModel.historySections.isEmpty {
-                emptyBlock(text: "За выбранный период операций нет.")
+                emptyBlock(text: AppLocalization.text("No transactions for the selected period."))
             } else {
                 VStack(spacing: 12) {
                     ForEach(viewModel.historySections) { section in
@@ -188,30 +205,7 @@ struct HistoryAndStatisticsView: View {
     }
 
     private func summaryCard(title: String, value: String, tint: Color, footnote: String) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(title)
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-            Text(value)
-                .font(.title3.weight(.bold))
-                .foregroundStyle(tint)
-                .monospacedDigit()
-                .lineLimit(1)
-                .minimumScaleFactor(0.45)
-            Text(footnote)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(2)
-                .minimumScaleFactor(0.8)
-            Spacer(minLength: 0)
-        }
-        .padding()
-        .frame(maxWidth: .infinity, alignment: .topLeading)
-        .frame(height: summaryCardHeight, alignment: .topLeading)
-        .background(AppTheme.cardBackground)
-        .clipShape(RoundedRectangle(cornerRadius: 12))
+        StatisticsSummaryCard(title: title, value: value, tint: tint, footnote: footnote)
     }
 
 
@@ -234,7 +228,7 @@ struct HistoryAndStatisticsView: View {
                         .foregroundStyle(.secondary)
                 }
 
-                Text(event.createdAt.formatted(date: .omitted, time: .shortened))
+                Text(AppDateFormatter.string(event.createdAt, style: .time))
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
@@ -289,16 +283,107 @@ struct HistoryAndStatisticsView: View {
     }
 }
 
+struct StatisticsSummaryGrid<Content: View>: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        StatisticsSummaryLayout(columns: dynamicTypeSize.isAccessibilitySize ? 1 : 2) {
+            content
+        }
+    }
+}
+
+/// All result cards share the tallest intrinsic height, including wrapped amounts.
+/// Unlike fixed-height cells, this keeps large text visible without changing the data.
+struct StatisticsSummaryLayout: Layout {
+    let columns: Int
+    private let spacing: CGFloat = 12
+
+    private func metrics(width: CGFloat, subviews: Subviews) -> (width: CGFloat, height: CGFloat, rows: Int) {
+        let count = max(1, columns)
+        let cellWidth = max(0, (width - CGFloat(count - 1) * spacing) / CGFloat(count))
+        let height = subviews.map { $0.sizeThatFits(.init(width: cellWidth, height: nil)).height }.max() ?? 0
+        return (cellWidth, height, (subviews.count + count - 1) / count)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? 320
+        let cells = metrics(width: width, subviews: subviews)
+        return CGSize(width: width, height: CGFloat(cells.rows) * cells.height + CGFloat(max(0, cells.rows - 1)) * spacing)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let cells = metrics(width: bounds.width, subviews: subviews)
+        for (index, view) in subviews.enumerated() {
+            view.place(at: CGPoint(x: bounds.minX + CGFloat(index % max(1, columns)) * (cells.width + spacing),
+                                   y: bounds.minY + CGFloat(index / max(1, columns)) * (cells.height + spacing)),
+                       anchor: .topLeading, proposal: .init(width: cells.width, height: cells.height))
+        }
+    }
+}
+
+struct StatisticsSummaryCard: View {
+    let title: String
+    let value: String
+    let tint: Color
+    let footnote: String
+    @ScaledMetric(relativeTo: .body) private var minimumHeight: CGFloat = 128
+    @ScaledMetric(relativeTo: .title3) private var amountFontSize: CGFloat = 20
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            // Fixed intrinsic widths let ViewThatFits reject a line that would
+            // truncate. Prefer a modestly smaller complete line, then wrap.
+            ViewThatFits(in: .horizontal) {
+                amountLine(scale: 1)
+                amountLine(scale: 0.85)
+                amountLine(scale: 0.7)
+                amountLine(scale: dynamicTypeSize.isAccessibilitySize ? 0.65 : 0.6)
+                amountLine(scale: dynamicTypeSize.isAccessibilitySize ? 0.65 : 0.45)
+                Text(value)
+                    .font(.title3.weight(.bold))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .foregroundStyle(tint)
+            .monospacedDigit()
+            Text(footnote)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .padding()
+        .frame(maxWidth: .infinity, minHeight: minimumHeight, maxHeight: .infinity, alignment: .topLeading)
+        .background(AppTheme.cardBackground)
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+    }
+
+    private func amountLine(scale: CGFloat) -> some View {
+        Text(value)
+            .font(.system(size: amountFontSize * scale, weight: .bold))
+            .fixedSize()
+    }
+}
+
 /// The centered item is selected by scrolling; tapping a neighbor also selects it.
-private struct StatisticsPeriodScrollRow: View {
+struct StatisticsPeriodScrollRow: View {
     let values: [Int]
     @Binding var selection: Int?
     let accessibilityTitle: String
     let title: (Int) -> String
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ScaledMetric(relativeTo: .subheadline) private var rowHeight: CGFloat = 38
 
     var body: some View {
         GeometryReader { geometry in
-            let itemWidth = max(1, (geometry.size.width - 16) / 3)
+            let count = dynamicTypeSize.isAccessibilitySize ? 1 : (dynamicTypeSize >= .xxLarge ? 2 : 3)
+            let itemWidth = max(1, (geometry.size.width - CGFloat(count - 1) * 8) / CGFloat(count))
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: 8) {
                     ForEach(values, id: \.self) { value in
@@ -312,7 +397,7 @@ private struct StatisticsPeriodScrollRow: View {
                                 .foregroundStyle(selection == value ? AppTheme.primaryText : .secondary)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.7)
-                                .frame(width: itemWidth, height: 38)
+                                .frame(width: itemWidth, height: rowHeight)
                                 .background(Capsule().fill(selection == value ? AppTheme.accent.opacity(0.2) : .clear))
                         }
                         .buttonStyle(.plain)
@@ -327,7 +412,7 @@ private struct StatisticsPeriodScrollRow: View {
             .scrollTargetBehavior(.viewAligned)
             .scrollPosition(id: $selection, anchor: .center)
         }
-        .frame(height: 38)
+        .frame(height: rowHeight)
     }
 }
 
@@ -353,10 +438,10 @@ struct BudgetHistoryView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                Text("Отмена доступна для последней операции за сегодня или вчера в текущем месяце. Операции закрытого месяца нельзя отменять.")
+                Text(AppLocalization.text("You can undo the latest transaction from today or yesterday in the current month. Transactions from a closed month cannot be undone."))
                     .font(.caption).foregroundStyle(.secondary)
                 if editablePeriodEntries.isEmpty {
-                    emptyBlock(text: "За сегодня и вчера операций нет.")
+                    emptyBlock(text: AppLocalization.text("No transactions today or yesterday."))
                 } else {
                     VStack(spacing: 0) {
                         ForEach(Array(editablePeriodEntries.enumerated()), id: \.element.id) { index, entry in
@@ -380,7 +465,7 @@ struct BudgetHistoryView: View {
         }
         .background(AppTheme.appBackground.ignoresSafeArea())
         .budgetOperationStatus(budgetViewModel)
-        .navigationTitle("История")
+        .navigationTitle(AppLocalization.text("History"))
         .navigationBarTitleDisplayMode(.inline)
     }
 
@@ -403,7 +488,7 @@ struct BudgetHistoryView: View {
                     Image(systemName: "arrow.left.arrow.right")
                         .font(.system(size: 10, weight: .bold))
                         .foregroundStyle(AppTheme.info)
-                        .accessibilityLabel("В операции были внутренние перемещения")
+                        .accessibilityLabel(AppLocalization.text("This transaction included internal transfers"))
                 }
             }
             .frame(width: 34)
@@ -418,7 +503,7 @@ struct BudgetHistoryView: View {
                         .foregroundStyle(.secondary)
                 }
 
-                Text(event.createdAt.formatted(date: .numeric, time: .shortened))
+                Text(AppDateFormatter.string(event.createdAt, style: .dateAndTime))
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
@@ -445,11 +530,11 @@ struct BudgetHistoryView: View {
             .buttonStyle(.plain)
             .foregroundStyle(canRevert ? AppTheme.negative : Color.secondary)
             .disabled(!canRevert)
-            .accessibilityLabel("Удалить операцию")
+            .accessibilityLabel(AppLocalization.text("Delete transaction"))
             .accessibilityHint(
                 canRevert
-                    ? "Отменяет последнюю операцию"
-                    : "Отмена доступна только последней операции текущего месяца"
+                    ? AppLocalization.text("Undoes the latest transaction")
+                    : AppLocalization.text("Only the latest transaction in the current month can be undone")
             )
         }
         .padding(.horizontal, 12)

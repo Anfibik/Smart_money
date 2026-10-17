@@ -7,7 +7,7 @@ struct CardMonthlyHistoryView: View {
         VStack(spacing: 0) {
             ScrollView {
                 if rows.isEmpty {
-                    Text("Операций пока нет")
+                    Text(AppLocalization.text("No transactions yet"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity)
@@ -19,7 +19,7 @@ struct CardMonthlyHistoryView: View {
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text(row.title)
                                         .font(.caption.weight(.medium))
-                                    Text(row.createdAt, format: .dateTime.day().month().hour().minute())
+                                    Text(AppDateFormatter.string(row.createdAt, style: .cardTimestamp))
                                         .font(.caption2)
                                         .foregroundStyle(.secondary)
                                 }

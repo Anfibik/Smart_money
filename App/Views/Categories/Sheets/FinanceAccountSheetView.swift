@@ -32,28 +32,28 @@ struct FinanceAccountSheetView: View {
                     accountContent(account)
                 } else {
                     ContentUnavailableView(
-                        "Карточка недоступна",
+                        AppLocalization.text("Card unavailable"),
                         systemImage: "banknote"
                     )
                 }
             }
             .background(AppTheme.appBackground.ignoresSafeArea())
             .budgetOperationStatus(viewModel)
-            .navigationTitle(account?.name ?? "Финансы")
+            .navigationTitle(account?.localizedName() ?? AppLocalization.text("Finances"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button { dismiss() } label: {
                         Image(systemName: "chevron.left").frame(width: 44, height: 44)
                     }
-                    .accessibilityLabel("Назад")
+                    .accessibilityLabel(AppLocalization.text("Back"))
                 }
                 if account?.kind == .emergencyFund || account?.kind == .goal {
                     ToolbarItem(placement: .confirmationAction) {
                         Button { showsSettings = true } label: {
                             Image(systemName: "gearshape").frame(width: 44, height: 44)
                         }
-                        .accessibilityLabel("Настройки")
+                        .accessibilityLabel(AppLocalization.text("Settings"))
                     }
                 }
             }
@@ -65,7 +65,7 @@ struct FinanceAccountSheetView: View {
                         }
                     } else if account.kind == .goal {
                         GoalEditorSheetView(
-                            title: "Настройки цели",
+                            title: AppLocalization.text("Goal settings"),
                             currencyCode: currencyCode,
                             initialName: account.name,
                             initialTargetAmount: account.targetAmount
@@ -75,50 +75,50 @@ struct FinanceAccountSheetView: View {
                     }
                 }
             }
-            .alert("Операция не выполнена", isPresented: Binding(
+            .alert(AppLocalization.text("Transaction failed"), isPresented: Binding(
                 get: { errorMessage != nil },
                 set: { if !$0 { errorMessage = nil } }
             )) {
-                Button("Понятно") { errorMessage = nil }
+                Button(AppLocalization.text("OK")) { errorMessage = nil }
             } message: {
                 Text(errorMessage ?? "")
             }
-            .confirmationDialog("Выберите валюту", isPresented: $showsCurrencyPicker, titleVisibility: .visible) {
+            .confirmationDialog(AppLocalization.text("Choose a currency"), isPresented: $showsCurrencyPicker, titleVisibility: .visible) {
                 ForEach(ForeignCurrencyType.available(excluding: viewModel.state?.currencyCode ?? "UAH")) { currency in
                     Button(currency.displayName) {
                         Task { do {
                             try await viewModel.performSavedAction { try viewModel.selectAccountCurrency(accountID: accountID, currency: currency) }
                             amountInput = ""
                         } catch {
-                            errorMessage = "Не удалось изменить валюту. Баланс не изменён. Попробуйте ещё раз."
+                            errorMessage = AppLocalization.text("Could not change the currency. The balance is unchanged. Try again.")
                         } }
                     }
                 }
             }
             .confirmationDialog(
-                account?.kind == .goal ? "Куда направить деньги?" : "Как извлечь деньги?",
+                account?.kind == .goal ? AppLocalization.text("Where should the money go?") : AppLocalization.text("How would you like to withdraw?"),
                 isPresented: $showsWithdrawalDestination,
                 titleVisibility: .visible
             ) {
                 if account?.kind == .goal {
-                    Button("В Накопления") {
+                    Button(AppLocalization.text("To Savings")) {
                         performGoalWithdrawal(destination: .savings)
                     }
-                    Button("Распределить в Основные и Желаемые") {
+                    Button(AppLocalization.text("Allocate to Needs and Wants")) {
                         performGoalWithdrawal(destination: .expenseCategories)
                     }
                 } else if account?.kind == .savings {
-                    Button("Распределить внутри Финансов") {
+                    Button(AppLocalization.text("Allocate within Finances")) {
                         performSavingsWithdrawal(destination: .financeAccounts)
                     }
-                    Button("Распределить в Основные и Желаемые") {
+                    Button(AppLocalization.text("Allocate to Needs and Wants")) {
                         performSavingsWithdrawal(destination: .expenseCategories)
                     }
-                    Button("Просто извлечь") {
+                    Button(AppLocalization.text("Withdraw without transfer")) {
                         performSavingsWithdrawal(destination: .external)
                     }
                 }
-                Button("Отмена", role: .cancel) {}
+                Button(AppLocalization.text("Cancel"), role: .cancel) {}
             }
         }
     }
@@ -141,7 +141,7 @@ struct FinanceAccountSheetView: View {
                         .clipShape(RoundedRectangle(cornerRadius: 12))
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("Валюта")
+                    .accessibilityLabel(AppLocalization.text("Currency"))
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 8)
@@ -153,13 +153,13 @@ struct FinanceAccountSheetView: View {
                     .minimumScaleFactor(0.6)
 
                 if account.kind == .goal, let targetAmount = account.targetAmount {
-                    Text("Цель: \(AppCurrencyFormatter.string(targetAmount, currencyCode: currencyCode))")
+                    Text(AppLocalization.format("Target: %@", AppCurrencyFormatter.string(targetAmount, currencyCode: currencyCode)))
                         .font(.subheadline.monospacedDigit().weight(.medium))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
 
-                    Text("Не хватает: \(AppCurrencyFormatter.string(goalRemainingAmount(account), currencyCode: currencyCode))")
+                    Text(AppLocalization.format("Still needed: %@", AppCurrencyFormatter.string(goalRemainingAmount(account), currencyCode: currencyCode)))
                         .font(.subheadline.monospacedDigit().weight(.medium))
                         .foregroundStyle(
                             isGoalReached(account)
@@ -173,7 +173,7 @@ struct FinanceAccountSheetView: View {
             .frame(maxWidth: .infinity)
             .padding(.vertical, 14)
             .accessibilityElement(children: .combine)
-            .accessibilityLabel(account.kind == .goal ? "Накоплено и цель" : "Баланс карты")
+            .accessibilityLabel(account.kind == .goal ? AppLocalization.text("Saved and target amounts") : AppLocalization.text("Card balance"))
 
             if account.kind == .goal {
                 Button {
@@ -181,8 +181,8 @@ struct FinanceAccountSheetView: View {
                 } label: {
                     Text(
                         isGoalReached(account)
-                            ? "Подтвердить выполнение"
-                            : "Выполнить досрочно"
+                            ? AppLocalization.text("Confirm completion")
+                            : AppLocalization.text("Complete early")
                     )
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(goalCompletionColor(account).opacity(0.82))
@@ -200,7 +200,7 @@ struct FinanceAccountSheetView: View {
                 .buttonStyle(.plain)
                 .padding(.horizontal, 16)
                 .padding(.bottom, 6)
-                .accessibilityHint("Завершить цель и удалить её карточку")
+                .accessibilityHint(AppLocalization.text("Complete the goal and remove its card"))
             }
 
             CardMonthlyHistoryView(rows: historyRows)
@@ -215,10 +215,10 @@ struct FinanceAccountSheetView: View {
             AmountKeypadView(
                 amountInput: $amountInput,
                 canSubmit: canDeposit(account),
-                submitTitle: "Внести",
-                disabledSubmitTitle: "Внести",
+                submitTitle: AppLocalization.text("Deposit"),
+                disabledSubmitTitle: AppLocalization.text("Deposit"),
                 onSubmit: { perform(withdrawing: false) },
-                secondaryTitle: "Извлечь",
+                secondaryTitle: AppLocalization.text("Withdraw"),
                 canPerformSecondary: BudgetInputLimit.isValid(enteredAmount) && enteredAmount > 0 && enteredAmount <= account.balanceAmount,
                 onSecondary: {
                     if account.kind == .goal || account.kind == .savings {
@@ -265,13 +265,13 @@ struct FinanceAccountSheetView: View {
             try await viewModel.performSavedAction { try viewModel.performFinanceOperation(operation, for: BudgetPeriod(date: Date())) }
             amountInput = ""
         } catch FinanceEngineError.insufficientFunds {
-            errorMessage = "Нельзя извлечь больше текущего баланса карты."
+            errorMessage = AppLocalization.text("You cannot withdraw more than the card’s current balance.")
         } catch FinanceEngineError.invalidAmount {
-            errorMessage = "Введите корректную сумму."
+            errorMessage = AppLocalization.text("Enter a valid amount.")
         } catch FinanceEngineError.targetExceeded {
-            errorMessage = "Сумма превышает остаток до достижения цели."
+            errorMessage = AppLocalization.text("The amount exceeds what is needed to reach the goal.")
         } catch {
-            errorMessage = "Не удалось сохранить изменения. Баланс не изменён. Попробуйте ещё раз."
+            errorMessage = AppLocalization.text("Could not save changes. The balance is unchanged. Try again.")
         }
     
         }
@@ -307,7 +307,7 @@ struct FinanceAccountSheetView: View {
             }
             dismiss()
         } catch {
-            errorMessage = "Не удалось завершить цель. Попробуйте ещё раз."
+            errorMessage = AppLocalization.text("Could not complete the goal. Try again.")
         }
     
         }
@@ -327,9 +327,9 @@ struct FinanceAccountSheetView: View {
             try await viewModel.performSavedAction { try viewModel.performFinanceOperation(operation, for: BudgetPeriod(date: Date())) }
             amountInput = ""
         } catch FinanceEngineError.insufficientFunds {
-            errorMessage = "Нельзя извлечь больше текущего баланса карты."
+            errorMessage = AppLocalization.text("You cannot withdraw more than the card’s current balance.")
         } catch {
-            errorMessage = "Не удалось сохранить изменения. Баланс не изменён. Попробуйте ещё раз."
+            errorMessage = AppLocalization.text("Could not save changes. The balance is unchanged. Try again.")
         }
     
         }
@@ -351,8 +351,8 @@ private struct EmergencyFundSettingsView: View {
         self.initialTargetAmount = account.targetAmount ?? account.fundingRule.minimumBalance
         self.onSave = onSave
         _iconName = State(initialValue: account.iconName)
-        _targetInput = State(initialValue: CurrencyInputFormatter.sanitized(
-            String(account.targetAmount ?? account.fundingRule.minimumBalance)
+        _targetInput = State(initialValue: CurrencyInputFormatter.string(
+            account.targetAmount ?? account.fundingRule.minimumBalance
         ))
     }
 
@@ -365,26 +365,26 @@ private struct EmergencyFundSettingsView: View {
             VStack(alignment: .leading, spacing: 20) {
                 SubcategoryIconPickerView(selectedIconName: $iconName)
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Целевая сумма").font(.subheadline.weight(.semibold))
-                    CurrencyInput(text: $targetInput, placeholder: "Цель подушки", currencyCode: currencyCode,
+                    Text(AppLocalization.text("Target amount")).font(.subheadline.weight(.semibold))
+                    CurrencyInput(text: $targetInput, placeholder: AppLocalization.text("Emergency fund target"), currencyCode: currencyCode,
                                   preservedAmount: initialTargetAmount)
-                    Text("Изначально рассчитана при онбординге. Изменение цели не меняет баланс карты. Автоматическое пополнение работает, пока баланс ниже цели.")
+                    Text(AppLocalization.text("Initially calculated during setup. Changing the target does not change the card balance. Automatic deposits continue until the target is reached."))
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
             .padding(16)
         }
         .background(AppTheme.appBackground.ignoresSafeArea())
-        .navigationTitle("Настройки подушки")
+        .navigationTitle(AppLocalization.text("Emergency fund settings"))
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden()
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
                 Button { dismiss() } label: { Image(systemName: "chevron.left") }
-                    .accessibilityLabel("Назад")
+                    .accessibilityLabel(AppLocalization.text("Back"))
             }
             ToolbarItem(placement: .confirmationAction) {
-                Button("Сохранить") {
+                Button(AppLocalization.text("Save")) {
                     Task { do {
                         try await onSave(iconName, targetAmount)
                         dismiss()
@@ -395,10 +395,10 @@ private struct EmergencyFundSettingsView: View {
                 .disabled(targetInput.isEmpty || (targetAmount != initialTargetAmount && !BudgetInputLimit.isValid(targetAmount)) || targetAmount < 0)
             }
         }
-        .alert("Не удалось сохранить настройки", isPresented: $showsError) {
-            Button("Понятно", role: .cancel) {}
+        .alert(AppLocalization.text("Could not save settings"), isPresented: $showsError) {
+            Button(AppLocalization.text("OK"), role: .cancel) {}
         } message: {
-            Text("Проверьте целевую сумму и попробуйте ещё раз. Баланс и настройки не изменены.")
+            Text(AppLocalization.text("Check the target amount and try again. The balance and settings are unchanged."))
         }
     }
 }
@@ -423,24 +423,24 @@ struct GoalCreationSheetView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Новая цель")
+            Text(AppLocalization.text("New goal"))
                 .font(.headline)
                 .frame(maxWidth: .infinity, alignment: .center)
 
             VStack(alignment: .leading, spacing: 6) {
-                Text("Название")
+                Text(AppLocalization.text("Name"))
                     .font(.subheadline.weight(.semibold))
-                TextField("Например, Автомобиль", text: $name)
+                TextField(AppLocalization.text("For example, a car"), text: $name)
                     .textFieldStyle(.roundedBorder)
                     .submitLabel(.next)
             }
 
             VStack(alignment: .leading, spacing: 6) {
-                Text("Сумма цели")
+                Text(AppLocalization.text("Goal amount"))
                     .font(.subheadline.weight(.semibold))
                 CurrencyInput(
                     text: $targetInput,
-                    placeholder: "Например, 500 000",
+                    placeholder: AppLocalization.text("For example, 500 000"),
                     currencyCode: currencyCode
                 )
             }
@@ -449,7 +449,7 @@ struct GoalCreationSheetView: View {
                 Button {
                     dismiss()
                 } label: {
-                    Text("Отмена")
+                    Text(AppLocalization.text("Cancel"))
                         .frame(maxWidth: .infinity, minHeight: 36)
                 }
                 .buttonStyle(.bordered)
@@ -457,7 +457,7 @@ struct GoalCreationSheetView: View {
                 Button {
                     applyGoal()
                 } label: {
-                    Text("Применить")
+                    Text(AppLocalization.text("Apply"))
                         .frame(maxWidth: .infinity, minHeight: 36)
                 }
                 .buttonStyle(.borderedProminent)
@@ -469,10 +469,10 @@ struct GoalCreationSheetView: View {
         .background(AppTheme.appBackground.ignoresSafeArea())
         .presentationDetents([.height(300)])
         .presentationDragIndicator(.hidden)
-        .alert("Не удалось добавить цель", isPresented: $showsError) {
-            Button("Понятно", role: .cancel) {}
+        .alert(AppLocalization.text("Could not add goal"), isPresented: $showsError) {
+            Button(AppLocalization.text("OK"), role: .cancel) {}
         } message: {
-            Text("Проверьте название и сумму. Цель не добавлена.")
+            Text(AppLocalization.text("Check the name and amount. The goal was not added."))
         }
     }
 
@@ -514,7 +514,7 @@ struct GoalEditorSheetView: View {
         self.onSave = onSave
         _name = State(initialValue: initialName)
         _targetInput = State(initialValue: initialTargetAmount.map {
-            CurrencyInputFormatter.sanitized(String($0))
+            CurrencyInputFormatter.string($0)
         } ?? "")
     }
 
@@ -530,18 +530,18 @@ struct GoalEditorSheetView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             VStack(alignment: .leading, spacing: 8) {
-                Text("Название цели").font(.subheadline.weight(.semibold))
-                TextField("Например, Автомобиль", text: $name)
+                Text(AppLocalization.text("Goal name")).font(.subheadline.weight(.semibold))
+                TextField(AppLocalization.text("For example, a car"), text: $name)
                     .textFieldStyle(.roundedBorder)
             }
             VStack(alignment: .leading, spacing: 8) {
-                Text("Сумма цели").font(.subheadline.weight(.semibold))
+                Text(AppLocalization.text("Goal amount")).font(.subheadline.weight(.semibold))
                 CurrencyInput(
                     text: $targetInput,
-                    placeholder: "Например, 500 000",
+                    placeholder: AppLocalization.text("For example, 500 000"),
                     currencyCode: currencyCode
                 )
-                Text("Изменение суммы цели не меняет текущий баланс.")
+                Text(AppLocalization.text("Changing the target amount does not change the current balance."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -555,10 +555,10 @@ struct GoalEditorSheetView: View {
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
                 Button { dismiss() } label: { Image(systemName: "chevron.left") }
-                    .accessibilityLabel("Назад")
+                    .accessibilityLabel(AppLocalization.text("Back"))
             }
             ToolbarItem(placement: .confirmationAction) {
-                Button("Сохранить") {
+                Button(AppLocalization.text("Save")) {
                     Task { do {
                         try await onSave(name.trimmingCharacters(in: .whitespacesAndNewlines), targetAmount)
                         dismiss()
@@ -569,10 +569,10 @@ struct GoalEditorSheetView: View {
                 .disabled(!canSave)
             }
         }
-        .alert("Не удалось сохранить цель", isPresented: $showsError) {
-            Button("Понятно", role: .cancel) {}
+        .alert(AppLocalization.text("Could not save goal"), isPresented: $showsError) {
+            Button(AppLocalization.text("OK"), role: .cancel) {}
         } message: {
-            Text("Проверьте название и сумму. Изменения не сохранены.")
+            Text(AppLocalization.text("Check the name and amount. Changes were not saved."))
         }
     }
 }

@@ -26,11 +26,11 @@ struct SideMenuDrawerView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Меню")
+            Text(AppLocalization.text("Menu"))
                 .font(.headline)
 
             if items.isEmpty {
-                Text("Пункты меню появятся здесь")
+                Text(AppLocalization.text("Menu items will appear here"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else {
@@ -52,7 +52,7 @@ struct SideMenuDrawerView: View {
             Spacer(minLength: 0)
 
             Button(role: .destructive, action: onReset) {
-                Label("Обнулить", systemImage: "xmark.circle.fill")
+                Label(AppLocalization.text("Reset"), systemImage: "xmark.circle.fill")
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }

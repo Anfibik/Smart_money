@@ -6,13 +6,15 @@ struct AmountKeypadView: View {
     let submitTitle: String
     let disabledSubmitTitle: String
     let onSubmit: () -> Void
-    var secondaryTitle: String = "Очистить"
+    var secondaryTitle: String = AppLocalization.text("Clear")
     var canPerformSecondary: Bool? = nil
     var onSecondary: (() -> Void)? = nil
     var submitColor: Color = AppTheme.accent
     var submitForegroundColor: Color = .white
     var secondaryColor: Color? = nil
     var secondaryForegroundColor: Color = .white
+    var showsSecondaryButton: Bool = true
+    var onCancel: (() -> Void)? = nil
 
     private let rows: [[AmountKeypadKey]] = [
         [.digit("1"), .digit("2"), .digit("3")],
@@ -23,8 +25,8 @@ struct AmountKeypadView: View {
 
     var body: some View {
         VStack(spacing: 7) {
-            if !BudgetInputLimit.isValid(CurrencyInputFormatter.value(from: amountInput), allowsNegative: true) {
-                Text(BudgetInputLimit.message).font(.caption).foregroundStyle(.red)
+            if let message = CurrencyInputFormatter.validationMessage(amountInput) {
+                Text(message).font(.caption).foregroundStyle(.red)
             }
             ForEach(rows.indices, id: \.self) { rowIndex in
                 HStack(spacing: 7) {
@@ -35,29 +37,49 @@ struct AmountKeypadView: View {
             }
 
             HStack(spacing: 7) {
-                Button {
-                    if let onSecondary { onSecondary() } else { amountInput = "" }
-                } label: {
-                    Text(secondaryTitle)
-                        .font(.caption.weight(.semibold))
-                        .frame(maxWidth: .infinity)
+                if showsSecondaryButton {
+                    Button {
+                        if let onSecondary { onSecondary() } else { amountInput = "" }
+                    } label: {
+                        Text(secondaryTitle)
+                            .font(.subheadline.weight(.semibold))
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(
+                        isSecondaryEnabled
+                            ? enabledSecondaryForegroundColor
+                            : Color.secondary
+                    )
+                    .frame(maxWidth: .infinity, minHeight: 52)
+                    .background(secondaryBackgroundColor)
+                    .overlay {
+                        if secondaryColor == nil {
+                            RoundedRectangle(cornerRadius: 14)
+                                .stroke(Color.secondary.opacity(0.28), lineWidth: 1)
+                        }
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: 14))
+                    .disabled(!isSecondaryEnabled)
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(
-                    isSecondaryEnabled
-                        ? enabledSecondaryForegroundColor
-                        : Color.secondary
-                )
-                .frame(maxWidth: .infinity, minHeight: 52)
-                .background(secondaryBackgroundColor)
-                .overlay {
-                    if secondaryColor == nil {
+
+                if let onCancel {
+                    Button(action: onCancel) {
+                        Text(AppLocalization.text("Cancel"))
+                            .font(.subheadline.weight(.semibold))
+                            .frame(maxWidth: .infinity, minHeight: 52)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(AppTheme.accent)
+                    .background(AppTheme.cardBackground)
+                    .overlay {
                         RoundedRectangle(cornerRadius: 14)
                             .stroke(Color.secondary.opacity(0.28), lineWidth: 1)
                     }
+                    .clipShape(RoundedRectangle(cornerRadius: 14))
+                    .accessibilityIdentifier("income.cancel")
                 }
-                .clipShape(RoundedRectangle(cornerRadius: 14))
-                .disabled(!isSecondaryEnabled)
 
                 Button(action: onSubmit) {
                     Text(canSubmit ? submitTitle : disabledSubmitTitle)
@@ -96,7 +118,7 @@ struct AmountKeypadView: View {
                 case .digit(let value):
                     Text(value)
                 case .decimal:
-                    Text(",")
+                    Text(CurrencyInputFormatter.decimalSeparator())
                 case .backspace:
                     Image(systemName: "delete.left")
                 }
@@ -118,10 +140,9 @@ struct AmountKeypadView: View {
     private func handle(_ key: AmountKeypadKey) {
         switch key {
         case .digit(let value):
-            amountInput = CurrencyInputFormatter.sanitized(amountInput + value)
+            amountInput = CurrencyInputFormatter.appendingDigit(value, to: amountInput)
         case .decimal:
-            guard !amountInput.contains(","), !amountInput.contains(".") else { return }
-            amountInput = amountInput.isEmpty ? "0," : "\(amountInput),"
+            amountInput = CurrencyInputFormatter.appendingDecimal(to: amountInput)
         case .backspace:
             guard !amountInput.isEmpty else { return }
             amountInput.removeLast()

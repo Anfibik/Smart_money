@@ -37,7 +37,7 @@ struct ExpenseSheetView<ManagementDestination: View>: View {
                     .minimumScaleFactor(0.6)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 14)
-                    .accessibilityLabel("Бюджет категории")
+                    .accessibilityLabel(AppLocalization.text("Category budget"))
                     .accessibilityValue(currency(currentCardAmount))
 
                 CardMonthlyHistoryView(rows: historyRows)
@@ -58,8 +58,8 @@ struct ExpenseSheetView<ManagementDestination: View>: View {
             .background(AppTheme.appBackground.ignoresSafeArea())
             .disabled(isSubmitting)
             .interactiveDismissDisabled(isSubmitting)
-            .alert("Операция не выполнена", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
-                Button("Понятно") { errorMessage = nil }
+            .alert(AppLocalization.text("Transaction failed"), isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
+                Button(AppLocalization.text("OK")) { errorMessage = nil }
             } message: { Text(errorMessage ?? "") }
             .navigationTitle(target.subcategoryName)
             .navigationBarTitleDisplayMode(.inline)
@@ -68,7 +68,7 @@ struct ExpenseSheetView<ManagementDestination: View>: View {
                     Button(action: onCancel) {
                         Image(systemName: "chevron.left")
                             .frame(width: 44, height: 44)
-                            .accessibilityLabel("Назад")
+                            .accessibilityLabel(AppLocalization.text("Back"))
                     }
                 }
                 ToolbarItem(placement: .confirmationAction) {
@@ -78,8 +78,8 @@ struct ExpenseSheetView<ManagementDestination: View>: View {
                                 Image(systemName: "eye.slash")
                                     .frame(width: 44, height: 44)
                             }
-                            .accessibilityLabel("Скрыть карточку")
-                            .accessibilityHint("Вернуть карточку можно через кнопку плюс в категории")
+                            .accessibilityLabel(AppLocalization.text("Hide card"))
+                            .accessibilityHint(AppLocalization.text("Restore this card using the plus button in its category"))
                             .disabled(isSubmitting)
                         }
                     } else {
@@ -88,7 +88,7 @@ struct ExpenseSheetView<ManagementDestination: View>: View {
                         } label: {
                             Image(systemName: "gearshape")
                                 .frame(width: 44, height: 44)
-                                .accessibilityLabel("Настройки")
+                                .accessibilityLabel(AppLocalization.text("Settings"))
                         }
                         .disabled(isSubmitting)
                     }
@@ -105,8 +105,8 @@ struct ExpenseSheetView<ManagementDestination: View>: View {
         AmountKeypadView(
             amountInput: $expenseInput,
             canSubmit: canPay,
-            submitTitle: "Оплатить",
-            disabledSubmitTitle: "Оплата недоступна",
+            submitTitle: AppLocalization.text("Pay"),
+            disabledSubmitTitle: AppLocalization.text("Payment unavailable"),
             onSubmit: submitPayment
         )
     }
@@ -122,7 +122,7 @@ struct ExpenseSheetView<ManagementDestination: View>: View {
             isSubmitting = true
             defer { isSubmitting = false }
             do { try await onHide() }
-            catch { errorMessage = "Не удалось скрыть карточку. Повторите попытку. Данные не изменены." }
+            catch { errorMessage = AppLocalization.text("Could not hide the card. Try again. No data was changed.") }
         }
     }
 
@@ -134,7 +134,7 @@ struct ExpenseSheetView<ManagementDestination: View>: View {
             isSubmitting = true
             defer { isSubmitting = false }
             do { try await onPay(amount) }
-            catch { errorMessage = "Не удалось записать расход. Проверьте дату телефона и повторите попытку. Данные не изменены." }
+            catch { errorMessage = AppLocalization.text("Could not record the expense. Check your phone’s date and try again. No data was changed.") }
         }
     }
 

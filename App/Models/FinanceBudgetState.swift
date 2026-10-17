@@ -59,7 +59,7 @@ struct FinanceAccountState: Identifiable, Codable, Hashable {
     ) {
         self.id = id
         self.kind = kind
-        self.name = CoreBudgetValue.nonEmpty(name, fallback: "Без названия")
+        self.name = CoreBudgetValue.nonEmpty(name, fallback: AppLocalization.text("Untitled"))
         self.iconName = CoreBudgetValue.nonEmpty(iconName, fallback: "banknote.fill")
         self.isVisible = [.emergencyFund, .currencySavings, .savings].contains(kind)
             ? true

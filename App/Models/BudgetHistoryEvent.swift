@@ -21,17 +21,17 @@ enum BudgetHistoryEventType: String, Codable, CaseIterable, Hashable {
     var title: String {
         switch self {
         case .income:
-            return "Доход"
+            return AppLocalization.text("Income")
         case .expense:
-            return "Расход"
+            return AppLocalization.text("Expense")
         case .categoryReallocation:
-            return "Внутренний перевод"
+            return AppLocalization.text("Internal transfer")
         case .manualCardDeposit:
-            return "Ручное пополнение"
+            return AppLocalization.text("Manual deposit")
         case .currencyConversion:
-            return "Продажа валюты"
+            return AppLocalization.text("Currency sale")
         case .currencyWithdrawal:
-            return "Извлечение валюты"
+            return AppLocalization.text("Currency withdrawal")
         }
     }
 
@@ -187,11 +187,11 @@ enum HistoryPeriodMode: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .month:
-            return "Месяц"
+            return AppLocalization.text("Month")
         case .year:
-            return "Год"
+            return AppLocalization.text("Year")
         case .allTime:
-            return "Все время"
+            return AppLocalization.text("All time")
         }
     }
 }
@@ -206,11 +206,11 @@ enum HistoryEntryFilter: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .all:
-            return "Все"
+            return AppLocalization.text("All")
         case .income:
-            return "Доходы"
+            return AppLocalization.text("Income transactions")
         case .expense:
-            return "Расходы"
+            return AppLocalization.text("Expenses")
         }
     }
 
@@ -238,15 +238,12 @@ struct HistoryMonthOption: Identifiable, Hashable {
         calendar.date(from: DateComponents(year: year, month: month, day: 1))
     }
 
-    func title(locale: Locale = .current, calendar: Calendar = .current) -> String {
+    func title(locale: Locale = AppLocale.dates, calendar: Calendar = .current) -> String {
         guard let date = startDate(calendar: calendar) else {
             return "\(month).\(year)"
         }
 
-        let formatter = DateFormatter()
-        formatter.locale = locale
-        formatter.calendar = calendar
-        formatter.dateFormat = "LLLL yyyy"
-        return formatter.string(from: date).capitalized
+        return AppDateFormatter.string(date, style: .monthAndYear, locale: locale, calendar: calendar)
+            .capitalized(with: locale)
     }
 }

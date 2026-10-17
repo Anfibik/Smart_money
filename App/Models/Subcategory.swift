@@ -19,17 +19,17 @@ enum BaseCurrencyType: String, Codable, CaseIterable, Hashable, Identifiable {
 
     var displayName: String {
         switch self {
-        case .uah: return "UAH - Украинская гривна"
-        case .usd: return "USD - Доллар США"
-        case .eur: return "EUR - Евро"
-        case .gbp: return "GBP - Фунт стерлингов"
-        case .chf: return "CHF - Швейцарский франк"
-        case .pln: return "PLN - Польский злотый"
-        case .cad: return "CAD - Канадский доллар"
-        case .jpy: return "JPY - Японская иена"
-        case .cny: return "CNY - Китайский юань"
-        case .rub: return "RUB - Российский рубль"
-        case .byn: return "BYN - Белорусский рубль"
+        case .uah: return AppLocalization.text("UAH - Ukrainian hryvnia")
+        case .usd: return AppLocalization.text("USD - US dollar")
+        case .eur: return AppLocalization.text("EUR - Euro")
+        case .gbp: return AppLocalization.text("GBP - Pound sterling")
+        case .chf: return AppLocalization.text("CHF - Swiss franc")
+        case .pln: return AppLocalization.text("PLN - Polish zloty")
+        case .cad: return AppLocalization.text("CAD - Canadian dollar")
+        case .jpy: return AppLocalization.text("JPY - Japanese yen")
+        case .cny: return AppLocalization.text("CNY - Chinese yuan")
+        case .rub: return AppLocalization.text("RUB - Russian ruble")
+        case .byn: return AppLocalization.text("BYN - Belarusian ruble")
         }
     }
 }
@@ -53,23 +53,23 @@ enum ForeignCurrencyType: String, Codable, CaseIterable, Hashable, Identifiable 
     var displayName: String {
         switch self {
         case .usd:
-            return "USD - Доллар США"
+            return AppLocalization.text("USD - US dollar")
         case .eur:
-            return "EUR - Евро"
+            return AppLocalization.text("EUR - Euro")
         case .gbp:
-            return "GBP - Фунт стерлингов"
+            return AppLocalization.text("GBP - Pound sterling")
         case .chf:
-            return "CHF - Швейцарский франк"
+            return AppLocalization.text("CHF - Swiss franc")
         case .pln:
-            return "PLN - Польский злотый"
+            return AppLocalization.text("PLN - Polish zloty")
         case .cad:
-            return "CAD - Канадский доллар"
+            return AppLocalization.text("CAD - Canadian dollar")
         case .jpy:
-            return "JPY - Японская иена"
+            return AppLocalization.text("JPY - Japanese yen")
         case .cny:
-            return "CNY - Китайский юань"
+            return AppLocalization.text("CNY - Chinese yuan")
         case .rub:
-            return "RUB - Российский рубль"
+            return AppLocalization.text("RUB - Russian ruble")
         }
     }
 }
@@ -99,52 +99,8 @@ enum SystemSubcategoryKey: String, Codable, CaseIterable, Hashable {
     case savings
 
     var defaultName: String {
-        switch self {
-        case .housing:
-            return "Жилье"
-        case .food:
-            return "Питание"
-        case .health:
-            return "Здоровье"
-        case .hygiene:
-            return "Гигиена"
-        case .household:
-            return "Бытовые расходы"
-        case .children:
-            return "Дети"
-        case .animals:
-            return "Животные"
-        case .transport:
-            return "Транспорт"
-        case .communications:
-            return "Связь и интернет"
-        case .shopping:
-            return "Шопинг"
-        case .hobby:
-            return "Хобби"
-        case .travel:
-            return "Путешествия"
-        case .restaurants:
-            return "Рестораны"
-        case .gifts:
-            return "Подарки"
-        case .sport:
-            return "Спорт"
-        case .beauty:
-            return "Красота"
-        case .subscriptions:
-            return "Подписки"
-        case .entertainment:
-            return "Досуг"
-        case .emergencyFund:
-            return "Подушка"
-        case .currency:
-            return "Валюта"
-        case .goal:
-            return "Цель"
-        case .savings:
-            return "Накопления"
-        }
+        // Step 1: preserve the existing UI language until screen localization is complete.
+        localizedName()
     }
 
     var defaultIconName: String {
@@ -196,65 +152,12 @@ enum SystemSubcategoryKey: String, Codable, CaseIterable, Hashable {
         }
     }
 
-    static func inferred(from name: String, isSystem: Bool) -> SystemSubcategoryKey? {
-        guard isSystem else { return nil }
-
-        switch name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
-        case "жилье":
-            return .housing
-        case "проживание":
-            return .housing
-        case "бытовые расходы":
-            return .household
-        case "питание":
-            return .food
-        case "здоровье":
-            return .health
-        case "гигиена":
-            return .hygiene
-        case "дети":
-            return .children
-        case "животные":
-            return .animals
-        case "транспорт":
-            return .transport
-        case "связь", "интернет", "связь и интернет":
-            return .communications
-        case "шопинг":
-            return .shopping
-        case "хобби":
-            return .hobby
-        case "путешествия", "путешествие":
-            return .travel
-        case "рестораны":
-            return .restaurants
-        case "подарки":
-            return .gifts
-        case "спорт":
-            return .sport
-        case "красота":
-            return .beauty
-        case "подписки":
-            return .subscriptions
-        case "развлечения", "досуг":
-            return .entertainment
-        case "подушка":
-            return .emergencyFund
-        case "валюта":
-            return .currency
-        case "цель":
-            return .goal
-        case "накопления":
-            return .savings
-        default:
-            return nil
-        }
-    }
 }
 
 struct Subcategory: Identifiable, Codable, Hashable {
     let id: UUID
     var name: String
+    var familyRole: FamilyCardRole?
     var isSystem: Bool
     var isRequired: Bool
     var isVisible: Bool
@@ -284,12 +187,14 @@ struct Subcategory: Identifiable, Codable, Hashable {
         financeConfiguration: FinanceCardConfiguration? = nil,
         moneyBehavior: CardMoneyBehavior = .financeAccount,
         balanceCurrencyCode: String? = nil,
-        spentAmount: Double = 0
+        spentAmount: Double = 0,
+        familyRole: FamilyCardRole? = nil
     ) {
         self.id = id
         self.name = name
         self.isSystem = isSystem
-        let resolvedSystemKey = systemKey ?? SystemSubcategoryKey.inferred(from: name, isSystem: isSystem)
+        let resolvedSystemKey = systemKey
+        self.familyRole = systemKey == .children ? familyRole : nil
         self.isRequired = isRequired ?? Self.defaultRequiredState(
             isSystem: isSystem,
             systemKey: resolvedSystemKey
@@ -330,6 +235,10 @@ struct Subcategory: Identifiable, Codable, Hashable {
 enum SubcategoryIconCatalog {
     static let selectableSymbols: [String] = [
         "house.fill",
+        "book.fill",
+        "books.vertical.fill",
+        "book.closed.fill",
+        "text.book.closed.fill",
         "fork.knife",
         "drop.fill",
         "cart.fill",
@@ -355,7 +264,54 @@ enum SubcategoryIconCatalog {
         "dollarsign.circle.fill",
         "target",
         "fork.knife.circle.fill",
-        "beach.umbrella.fill"
+        "beach.umbrella.fill",
+        "graduationcap.fill",
+        "pencil",
+        "paintpalette.fill",
+        "theatermasks.fill",
+        "music.note",
+        "headphones",
+        "camera.fill",
+        "photo.fill",
+        "tv.fill",
+        "desktopcomputer",
+        "laptopcomputer",
+        "keyboard.fill",
+        "printer.fill",
+        "building.2.fill",
+        "building.columns.fill",
+        "sofa.fill",
+        "bed.double.fill",
+        "lightbulb.fill",
+        "hammer.fill",
+        "wrench.and.screwdriver.fill",
+        "washer.fill",
+        "tshirt.fill",
+        "gift.fill",
+        "birthday.cake.fill",
+        "pawprint.fill",
+        "leaf.fill",
+        "tree.fill",
+        "figure.walk",
+        "figure.run",
+        "bicycle",
+        "sportscourt.fill",
+        "soccerball",
+        "basketball.fill",
+        "heart.fill",
+        "pills.fill",
+        "stethoscope",
+        "bus.fill",
+        "fuelpump.fill",
+        "suitcase.rolling.fill",
+        "globe.europe.africa.fill",
+        "umbrella.fill",
+        "sun.max.fill",
+        "snowflake",
+        "calendar",
+        "wallet.pass.fill",
+        "ticket.fill",
+        "scissors"
     ]
 
 
@@ -364,26 +320,5 @@ enum SubcategoryIconCatalog {
     static func normalized(_ rawValue: String) -> String {
         let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? fallbackSymbol : trimmed
-    }
-
-    static func defaultSystemIcon(
-        for systemKey: SystemSubcategoryKey?,
-        fallbackName: String? = nil,
-        isSystem: Bool
-    ) -> String {
-        guard isSystem else { return fallbackSymbol }
-        if let systemKey {
-            return systemKey.defaultIconName
-        }
-        guard let fallbackName else { return fallbackSymbol }
-        return SystemSubcategoryKey.inferred(from: fallbackName, isSystem: isSystem)?.defaultIconName ?? fallbackSymbol
-    }
-
-    static func defaultSystemIcon(for subcategoryName: String, isSystem: Bool) -> String {
-        defaultSystemIcon(
-            for: SystemSubcategoryKey.inferred(from: subcategoryName, isSystem: isSystem),
-            fallbackName: subcategoryName,
-            isSystem: isSystem
-        )
     }
 }

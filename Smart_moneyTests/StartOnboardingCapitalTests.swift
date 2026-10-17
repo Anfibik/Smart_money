@@ -5,7 +5,7 @@ import XCTest
 /// Интеграционные контракты действующей модели общего бюджета категорий.
 final class CurrentBudgetModelIntegrationTests: XCTestCase {
     func testOnboardingHasOneThreeStepRoute() {
-        XCTAssertEqual(Smart_money.StartOnboardingStep.steps, [.finances, .strategy, .cards])
+        XCTAssertEqual(Smart_money.StartOnboardingStep.steps, [.finances, .strategy, .goals])
     }
 
     func testDefaultSettingsUseSharedBudgetsAndPersistNoMode() throws {
@@ -464,18 +464,18 @@ final class CurrentBudgetModelIntegrationTests: XCTestCase {
         let communicationsDescriptor = try XCTUnwrap(
             builder.onboardingCardDescriptors(for: input).first { $0.systemKey == .communications }
         )
-        XCTAssertEqual(housing.name, "Проживание")
-        XCTAssertEqual(housingDescriptor.note, "Аренда, налоги, коммунальные.")
-        XCTAssertEqual(communicationsDescriptor.name, "Связь и интернет")
+        XCTAssertEqual(housing.name, SystemSubcategoryKey.housing.defaultName)
+        XCTAssertEqual(housingDescriptor.note, AppLocalization.text("Rent, taxes, and utilities."))
+        XCTAssertEqual(communicationsDescriptor.name, SystemSubcategoryKey.communications.defaultName)
         XCTAssertEqual(
             communicationsDescriptor.note,
-            "Мобильная связь, домашний интернет и необходимые цифровые сервисы"
+            AppLocalization.text("Mobile service, home internet, and essential digital services")
         )
         XCTAssertEqual(housing.moneyBehavior, .expenseTracker)
         XCTAssertNil(housing.financeConfiguration)
         XCTAssertEqual(essentials.housingPlannedAmount, 20_000)
         let household = try XCTUnwrap(essentials.subcategories.first { $0.systemKey == .household })
-        XCTAssertEqual(household.name, "Бытовые расходы")
+        XCTAssertEqual(household.name, SystemSubcategoryKey.household.defaultName)
         XCTAssertEqual(household.moneyBehavior, .expenseTracker)
         XCTAssertNil(household.financeConfiguration)
         let viewModel = makeViewModel()
@@ -537,14 +537,14 @@ final class CurrentBudgetModelIntegrationTests: XCTestCase {
         }
 
         XCTAssertNil(familyCardName(in: alone))
-        XCTAssertEqual(familyCardName(in: withPartner), "Партнер")
-        XCTAssertEqual(familyCardName(in: withChild), "Дети")
-        XCTAssertEqual(familyCardName(in: family), "Семья")
+        XCTAssertEqual(familyCardName(in: withPartner), FamilyCardRole.partner.localizedName())
+        XCTAssertEqual(familyCardName(in: withChild), FamilyCardRole.children.localizedName())
+        XCTAssertEqual(familyCardName(in: family), FamilyCardRole.family.localizedName())
         XCTAssertEqual(
             builder.onboardingCardDescriptors(for: family.configuration.input)
                 .first(where: { $0.systemKey == .children })?
                 .note,
-            "Общие затраты на семью и обеспечение ребенка"
+            AppLocalization.text("Shared family expenses and supporting your child")
         )
     }
 

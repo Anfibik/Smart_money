@@ -62,7 +62,7 @@ enum AppTheme {
 
     static func cardAmountColor(status: CardAmountIndicator.Status, behavior: CardMoneyBehavior) -> Color {
         switch status {
-        case .zero: return positive
+        case .zero: return primaryText.opacity(0.55)
         case .positive: return behavior == .expenseTracker ? yellow : positive
         case .warning: return warning
         }

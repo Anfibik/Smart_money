@@ -44,7 +44,7 @@ struct CategoryBudgetIndicatorView: View {
                     Spacer(minLength: 0)
                     if showsSpentAmount {
                         legendItem(
-                            title: "Потрачено",
+                            title: AppLocalization.text("Spent"),
                             amount: metrics.spentAmount,
                             color: metrics.spentAmount > 0.005 ? AppTheme.negative : AppTheme.secondaryText
                         )
@@ -53,7 +53,7 @@ struct CategoryBudgetIndicatorView: View {
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Бюджет категории")
+        .accessibilityLabel(AppLocalization.text("Category budget"))
         .accessibilityValue(accessibilitySummary)
     }
 
@@ -94,9 +94,9 @@ struct CategoryBudgetIndicatorView: View {
     }
 
     private var accessibilitySummary: String {
-        var parts = ["баланс \(currency(category.remainingAmount))"]
+        var parts = [AppLocalization.format("Balance %@", currency(category.remainingAmount))]
         if showsSpentAmount {
-            parts.append("потрачено \(currency(metrics.spentAmount))")
+            parts.append(AppLocalization.format("Spent %@", currency(metrics.spentAmount)))
         }
         return parts.joined(separator: ", ")
     }

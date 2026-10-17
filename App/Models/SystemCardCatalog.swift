@@ -71,40 +71,40 @@ struct SystemCardCatalog {
         switch systemKey {
         case .housing:
             return context.housingIsRented
-                ? "Аренда, коммунальные, ремонт, клининг..."
-                : "Коммунальные, ремонт, клининг..."
+                ? AppLocalization.text("Rent, utilities, repairs, cleaning...")
+                : AppLocalization.text("Utilities, repairs, cleaning...")
         case .transport:
             return context.hasCar
-                ? "Бензин, ТО, ремонт, обслуживание, тюнинг"
-                : "Общественный транспорт, такси"
+                ? AppLocalization.text("Fuel, inspections, repairs, maintenance, and upgrades")
+                : AppLocalization.text("Public transport and taxis")
         default:
             return definition(for: systemKey).description
         }
     }
 
     private static let standardDefinitions: [SystemCardDefinition] = [
-        definition(.housing, .essentials, "Коммунальные, ремонт, клининг...", .active),
-        definition(.food, .essentials, "Продукты, кафе, столовые, фастфуд...", .active),
-        definition(.health, .essentials, "Лекарства, витамины, БАДы, больницы, стоматология и процедуры", .active),
-        definition(.hygiene, .essentials, "Парикмахерские, уход за телом и зубами...", .active),
-        definition(.household, .essentials, "Бытовая химия, хозяйственные товары и повседневные расходы на дом", .conditional),
-        definition(.children, .essentials, "Все детские расходы, кроме питания и здоровья", .conditional),
-        definition(.animals, .essentials, "Корм, уход, ветеринар", .conditional),
-        definition(.transport, .essentials, "Общественный транспорт, такси", .active),
-        definition(.communications, .essentials, "Мобильная связь, домашний интернет и необходимые цифровые сервисы", .active),
-        definition(.shopping, .wants, "Торговые центры, одежда и другие покупки", .recommended),
-        definition(.entertainment, .wants, "Театры, прогулки, концерты, клубы...", .recommended),
-        definition(.hobby, .wants, "Затраты на любимое дело", .recommended),
-        definition(.travel, .wants, "Поездки, билеты, отпуск", .recommended),
-        definition(.restaurants, .wants, "Кафе, рестораны, доставки и встречи вне дома", .recommended),
-        definition(.gifts, .wants, "Праздники, сюрпризы, внимание близким", .recommended),
-        definition(.sport, .wants, "Зал, секции, инвентарь", .recommended),
-        definition(.beauty, .wants, "Косметика, уход, салоны и процедуры", .recommended),
-        definition(.subscriptions, .wants, "Сервисы, приложения и регулярные подписки", .recommended),
-        definition(.emergencyFund, .savings, "Финансовая подушка на 6 месяцев проживания", .active),
-        definition(.currency, .savings, "Валютные накопления", .active),
-        definition(.goal, .savings, "Крупная цель: квартира, дом, автомобиль или обучение ребёнка", .recommended),
-        definition(.savings, .savings, "Остаток финансов после достижения остальных целей", .active)
+        definition(.housing, .essentials, AppLocalization.text("Utilities, repairs, cleaning..."), .active),
+        definition(.food, .essentials, AppLocalization.text("Groceries, cafés, canteens, fast food..."), .active),
+        definition(.health, .essentials, AppLocalization.text("Medicines, vitamins, supplements, hospitals, dental care, and treatments"), .active),
+        definition(.hygiene, .essentials, AppLocalization.text("Haircuts, body and dental care..."), .active),
+        definition(.household, .essentials, AppLocalization.text("Cleaning products, household supplies, and everyday home expenses"), .conditional),
+        definition(.children, .essentials, AppLocalization.text("Children’s expenses, excluding food and health"), .conditional),
+        definition(.animals, .essentials, AppLocalization.text("Food, grooming, and vet care"), .conditional),
+        definition(.transport, .essentials, AppLocalization.text("Public transport and taxis"), .active),
+        definition(.communications, .essentials, AppLocalization.text("Mobile service, home internet, and essential digital services"), .active),
+        definition(.shopping, .wants, AppLocalization.text("Shopping malls, clothing, and other purchases"), .recommended),
+        definition(.entertainment, .wants, AppLocalization.text("Theaters, outings, concerts, clubs..."), .recommended),
+        definition(.hobby, .wants, AppLocalization.text("Spending on your hobbies"), .recommended),
+        definition(.travel, .wants, AppLocalization.text("Trips, tickets, and vacations"), .recommended),
+        definition(.restaurants, .wants, AppLocalization.text("Cafés, restaurants, takeout, and going out"), .recommended),
+        definition(.gifts, .wants, AppLocalization.text("Celebrations, surprises, and gifts for loved ones"), .recommended),
+        definition(.sport, .wants, AppLocalization.text("Gym, classes, and equipment"), .recommended),
+        definition(.beauty, .wants, AppLocalization.text("Cosmetics, beauty care, salons, and treatments"), .recommended),
+        definition(.subscriptions, .wants, AppLocalization.text("Services, apps, and recurring subscriptions"), .recommended),
+        definition(.emergencyFund, .savings, AppLocalization.text("Emergency fund for 6 months of living expenses"), .active),
+        definition(.currency, .savings, AppLocalization.text("Foreign currency savings"), .active),
+        definition(.goal, .savings, AppLocalization.text("A major goal: an apartment, house, car, or your child’s education"), .recommended),
+        definition(.savings, .savings, AppLocalization.text("Money left after all other goals are reached"), .active)
     ]
 
     private static func definition(

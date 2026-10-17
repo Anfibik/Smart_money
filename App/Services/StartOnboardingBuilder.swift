@@ -83,7 +83,7 @@ struct StartOnboardingBuilder {
             )
             return StartOnboardingPreview(configuration: configuration, distribution: distribution, isFinalized: finalizesBudget)
         } catch {
-            return failedPreview(input: input, message: "Не удалось рассчитать бюджет. Проверьте введённые суммы.")
+            return failedPreview(input: input, message: AppLocalization.text("Could not calculate the budget. Check the amounts you entered."))
         }
     }
 
@@ -167,7 +167,7 @@ struct StartOnboardingBuilder {
         var cards: [StartSystemCardDescriptor] = [
             activeDescriptor(
                 systemKey: .housing,
-                note: "Аренда, налоги, коммунальные.",
+                note: AppLocalization.text("Rent, taxes, and utilities."),
                 context: presentationContext
             ),
             activeDescriptor(
@@ -232,29 +232,30 @@ struct StartOnboardingBuilder {
             )
         }
 
-        let familyCardName: String
+        let familyRole: FamilyCardRole
         let familyCardNote: String
         switch (input.hasPartner, input.childrenCount > 0) {
         case (true, true):
-            familyCardName = "Семья"
-            familyCardNote = "Общие затраты на семью и обеспечение ребенка"
+            familyRole = .family
+            familyCardNote = AppLocalization.text("Shared family expenses and supporting your child")
         case (true, false):
-            familyCardName = "Партнер"
-            familyCardNote = "Расходы партнёра, кроме питания и здоровья"
+            familyRole = .partner
+            familyCardNote = AppLocalization.text("Partner’s expenses, excluding food and health")
         case (false, true):
-            familyCardName = "Дети"
-            familyCardNote = "Все детские расходы, кроме питания и здоровья"
+            familyRole = .children
+            familyCardNote = AppLocalization.text("Children’s expenses, excluding food and health")
         case (false, false):
-            familyCardName = "Семья"
-            familyCardNote = "Общие затраты на семью и обеспечение ребенка"
+            familyRole = .family
+            familyCardNote = AppLocalization.text("Shared family expenses and supporting your child")
         }
         cards.append(
             activeDescriptor(
                 systemKey: .children,
-                name: familyCardName,
+                name: familyRole.localizedName(),
                 note: familyCardNote,
                 isVisible: input.hasPartner || input.childrenCount > 0,
-                context: presentationContext
+                context: presentationContext,
+                familyRole: familyRole
             )
         )
 
@@ -325,7 +326,8 @@ struct StartOnboardingBuilder {
             iconName: descriptor.iconName,
             financeConfiguration: descriptor.financeConfiguration,
             moneyBehavior: descriptor.moneyBehavior,
-            balanceCurrencyCode: descriptor.balanceCurrencyCode
+            balanceCurrencyCode: descriptor.balanceCurrencyCode,
+            familyRole: descriptor.familyRole
         )
     }
 
@@ -338,7 +340,8 @@ struct StartOnboardingBuilder {
         isVisible: Bool = true,
         balanceCurrencyCode: String? = nil,
         accountID: UUID? = nil,
-        context: SystemCardPresentationContext
+        context: SystemCardPresentationContext,
+        familyRole: FamilyCardRole? = nil
     ) -> StartSystemCardDescriptor {
         let definition = cardCatalog.definition(for: systemKey)
         var financeConfiguration = definition.financeConfiguration
@@ -351,7 +354,7 @@ struct StartOnboardingBuilder {
             accountID: accountID,
             categoryType: definition.categoryType,
             systemKey: systemKey,
-            name: name ?? (systemKey == .housing ? "Проживание" : definition.name),
+            name: name ?? definition.name,
             iconName: iconName ?? definition.iconName,
             note: note ?? cardCatalog.description(for: systemKey, context: context),
             financeConfiguration: financeConfiguration,
@@ -361,7 +364,8 @@ struct StartOnboardingBuilder {
             balanceCurrencyCode: balanceCurrencyCode,
             isRecommended: false,
             isActive: true,
-            isVisible: isVisible
+            isVisible: isVisible,
+            familyRole: familyRole
         )
     }
 

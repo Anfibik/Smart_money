@@ -24,9 +24,10 @@ struct CurrencyInput: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             styledField
-            if CurrencyInputFormatter.value(from: text) != preservedAmount,
-               !BudgetInputLimit.isValid(CurrencyInputFormatter.value(from: text), allowsNegative: allowsNegative) {
-                Text(BudgetInputLimit.message).font(.caption).foregroundStyle(.red)
+            if CurrencyInputFormatter.value(from: text, maximumFractionDigits: maximumFractionDigits) != preservedAmount,
+               let message = CurrencyInputFormatter.validationMessage(text, allowsNegative: allowsNegative,
+                                                                       maximumFractionDigits: maximumFractionDigits) {
+                Text(message).font(.caption).foregroundStyle(.red)
             }
         }
             .onAppear {
@@ -54,7 +55,7 @@ struct CurrencyInput: View {
                 ToolbarItemGroup(placement: .keyboard) {
                     if showsDoneButton, isFocused {
                         Spacer()
-                        Button("Готово") {
+                        Button(AppLocalization.text("Done")) {
                             isFocused = false
                         }
                     }

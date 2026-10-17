@@ -213,6 +213,185 @@ final class AppBudgetStateStoreTests: XCTestCase {
         XCTAssertEqual(store.load(), state)
     }
 
+    func testResetDeletesBothFilesAndAllowsFreshBudget() throws {
+        let directory = makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = AppBudgetStateStore(directoryURL: directory)
+        let state = makeState(essentialsBalance: 1_000)
+        XCTAssertTrue(store.save(state))
+        XCTAssertTrue(store.save(state))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: directory.appendingPathComponent("app_budget_state.json.backup").path))
+        XCTAssertTrue(store.clear())
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path), [])
+        XCTAssertEqual(AppBudgetStateStore(directoryURL: directory).loadWithRecovery().status, .missing)
+        XCTAssertTrue(store.clear(), "Reset is idempotent, including an empty directory")
+        XCTAssertTrue(store.save(state))
+        XCTAssertEqual(store.load(), state)
+    }
+
+    func testFailureAtEveryDeletionStepPersistsIntentAndCanRetry() async throws {
+        for failedName in ["app_budget_state.json", "app_budget_state.json.backup", "app_budget_state.json.reset-pending"] {
+            let directory = makeTemporaryDirectory()
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let manager = ResetFailureFileManager()
+            let store = AppBudgetStateStore(fileManager: manager, directoryURL: directory)
+            let state = makeState(essentialsBalance: 1_000)
+            XCTAssertTrue(store.save(state))
+            XCTAssertTrue(store.save(state))
+            let primary = directory.appendingPathComponent("app_budget_state.json")
+            let backup = directory.appendingPathComponent("app_budget_state.json.backup")
+            let primaryData = try Data(contentsOf: primary)
+            let backupData = try Data(contentsOf: backup)
+            manager.failedRemovalName = failedName
+
+            XCTAssertFalse(store.clear(), failedName)
+            XCTAssertTrue(manager.fileExists(atPath: directory.appendingPathComponent("app_budget_state.json.reset-pending").path))
+            if failedName == primary.lastPathComponent {
+                XCTAssertEqual(try Data(contentsOf: primary), primaryData)
+                XCTAssertEqual(try Data(contentsOf: backup), backupData)
+            } else {
+                XCTAssertFalse(manager.fileExists(atPath: primary.path))
+                if failedName == backup.lastPathComponent {
+                    XCTAssertEqual(try Data(contentsOf: backup), backupData)
+                } else {
+                    XCTAssertFalse(manager.fileExists(atPath: backup.path))
+                }
+            }
+            XCTAssertFalse(store.save(state))
+            XCTAssertFalse(store.scheduleSave(state))
+            let asyncSaved = await store.saveAsync(state)
+            XCTAssertFalse(asyncSaved)
+
+            let restarted = AppBudgetStateStore(directoryURL: directory)
+            XCTAssertEqual(restarted.loadWithRecovery().status, .resetIncomplete)
+            XCTAssertNil(restarted.load())
+            let directWriter = AppBudgetStateStore(directoryURL: directory)
+            XCTAssertFalse(directWriter.save(state), "Saving without loading must respect reset intent")
+            let directAsyncSaved = await directWriter.saveAsync(state)
+            XCTAssertFalse(directAsyncSaved)
+            _ = directWriter.scheduleSave(state)
+            XCTAssertFalse(directWriter.flushPendingSave())
+
+            // Retry in a new instance, as after terminating the app.
+            XCTAssertTrue(restarted.clear())
+            XCTAssertEqual(restarted.loadWithRecovery().status, .missing)
+            XCTAssertEqual(try manager.contentsOfDirectory(atPath: directory.path), [])
+            XCTAssertTrue(restarted.save(state))
+        }
+    }
+
+    func testFailureToCreateResetMarkerDoesNotDeleteBudgetFiles() throws {
+        let directory = makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let manager = ResetFailureFileManager()
+        let store = AppBudgetStateStore(fileManager: manager, directoryURL: directory)
+        let state = makeState(essentialsBalance: 1_000)
+        XCTAssertTrue(store.save(state))
+        XCTAssertTrue(store.save(state))
+        let primary = directory.appendingPathComponent("app_budget_state.json")
+        let backup = directory.appendingPathComponent("app_budget_state.json.backup")
+        let primaryData = try Data(contentsOf: primary)
+        let backupData = try Data(contentsOf: backup)
+        // A directory at the marker path cannot be replaced by an atomic file write.
+        let marker = directory.appendingPathComponent("app_budget_state.json.reset-pending")
+        try FileManager.default.createDirectory(at: marker, withIntermediateDirectories: false)
+        manager.hiddenMarker = true
+        XCTAssertFalse(store.clear())
+        XCTAssertEqual(try Data(contentsOf: primary), primaryData)
+        XCTAssertEqual(try Data(contentsOf: backup), backupData)
+        XCTAssertFalse(store.save(state))
+        manager.hiddenMarker = false
+        XCTAssertTrue(store.clear())
+    }
+
+    func testResetCancelsDelayedWriteWithoutResurrectingBudget() async throws {
+        let directory = makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let queue = DispatchQueue(label: "test.reset-delayed-save")
+        let store = AppBudgetStateStore(directoryURL: directory, writeQueue: queue)
+        XCTAssertTrue(store.scheduleSave(makeState(essentialsBalance: 1_000), delay: 0.05))
+        XCTAssertTrue(store.clear())
+        XCTAssertTrue(store.flushPendingSave())
+        await withCheckedContinuation { continuation in
+            queue.asyncAfter(deadline: .now() + 0.1) { continuation.resume() }
+        }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path), [])
+        XCTAssertEqual(store.loadWithRecovery().status, .missing)
+    }
+
+    func testFailedResetBlocksViewModelUntilSuccessfulRetry() async throws {
+        let directory = makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let manager = ResetFailureFileManager()
+        let store = AppBudgetStateStore(fileManager: manager, directoryURL: directory)
+        let state = makeState(essentialsBalance: 1_000)
+        XCTAssertTrue(store.save(state))
+        let model = AppBudgetViewModel(store: store)
+        manager.failedRemovalName = "app_budget_state.json.backup"
+        XCTAssertFalse(model.resetToInitialSystemState())
+        XCTAssertEqual(model.state, state)
+        XCTAssertFalse(model.needsOnboarding)
+        XCTAssertEqual(model.loadStatus, .resetIncomplete)
+        XCTAssertNotNil(model.operationError)
+        XCTAssertTrue(model.storageRecoveryReport.hasUnrecoverableData)
+        XCTAssertThrowsError(try model.addIncome(100, for: state.period)) {
+            XCTAssertEqual($0 as? AppBudgetViewModelError, .resetFailed)
+        }
+        do {
+            try await model.performSavedAction { try model.addIncome(100, for: state.period) }
+            XCTFail("Pending reset accepted a financial operation")
+        } catch { XCTAssertEqual(error as? AppBudgetViewModelError, .resetFailed) }
+        XCTAssertFalse(model.discardUnrecoverableStoredData())
+
+        let restarted = AppBudgetViewModel(store: AppBudgetStateStore(directoryURL: directory))
+        XCTAssertNil(restarted.state)
+        XCTAssertFalse(restarted.needsOnboarding)
+        XCTAssertEqual(restarted.loadStatus, .resetIncomplete)
+        manager.failedRemovalName = nil
+        XCTAssertTrue(model.discardUnrecoverableStoredData())
+        XCTAssertNil(model.state)
+        XCTAssertNil(model.operationError)
+        XCTAssertTrue(model.needsOnboarding)
+        XCTAssertFalse(model.storageRecoveryReport.hasUnrecoverableData)
+    }
+
+    func testDamagedOrUnsupportedDataRequiresSuccessfulResetBeforeOnboarding() throws {
+        for payload in ["corrupted", "{\"schemaVersion\":99}"] {
+            let directory = makeTemporaryDirectory()
+            defer { try? FileManager.default.removeItem(at: directory) }
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let primary = directory.appendingPathComponent("app_budget_state.json")
+            try Data(payload.utf8).write(to: primary)
+            let manager = ResetFailureFileManager()
+            manager.failedRemovalName = primary.lastPathComponent
+            let model = AppBudgetViewModel(store: AppBudgetStateStore(fileManager: manager, directoryURL: directory))
+            XCTAssertFalse(model.discardUnrecoverableStoredData())
+            XCTAssertFalse(model.needsOnboarding)
+            XCTAssertEqual(try Data(contentsOf: primary), Data(payload.utf8))
+            manager.failedRemovalName = nil
+            XCTAssertTrue(model.discardUnrecoverableStoredData())
+            XCTAssertTrue(model.needsOnboarding)
+            XCTAssertEqual(try manager.contentsOfDirectory(atPath: directory.path), [])
+        }
+    }
+
+    private final class ResetFailureFileManager: FileManager {
+        var failedRemovalName: String?
+        var hiddenMarker = false
+
+        override func removeItem(at url: URL) throws {
+            if url.lastPathComponent == failedRemovalName {
+                throw CocoaError(.fileWriteNoPermission)
+            }
+            try super.removeItem(at: url)
+        }
+
+        override func fileExists(atPath path: String) -> Bool {
+            if hiddenMarker && path.hasSuffix(".reset-pending") { return false }
+            return super.fileExists(atPath: path)
+        }
+    }
+
     private func makeTemporaryDirectory() -> URL {
         FileManager.default.temporaryDirectory.appendingPathComponent(
             UUID().uuidString,
