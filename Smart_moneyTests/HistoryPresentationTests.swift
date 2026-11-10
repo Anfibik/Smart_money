@@ -5,6 +5,266 @@ import UIKit
 
 @MainActor
 final class HistoryPresentationTests: XCTestCase {
+    func testOrdinaryExpenseAlwaysShowsItsCategoryAfterReloadWithoutTransfers() throws {
+        for category in SharedExpenseCategoryKind.allCases {
+            var initial = makeTestBudgetState()
+            initial.essentials.availableAmount = 30_000
+            initial.wants.availableAmount = 30_000
+            initial.finance.accounts = []
+            initial.wants.cards = [ExpenseCardState(kind: .shopping, name: "Shopping", iconName: "cart")]
+            let cardID = category == .essentials ? initial.essentials.cards[0].id : initial.wants.cards[0].id
+            let model = AppBudgetViewModel(store: BudgetTestStore(state: initial))
+            let now = Date()
+            try model.registerExpense(category: category, cardID: cardID, amount: 5_000,
+                                      for: initial.period, createdAt: now)
+            let saved = try XCTUnwrap(model.state)
+            let reloaded = try JSONDecoder().decode(AppBudgetState.self, from: JSONEncoder().encode(saved))
+            for language in AppLanguage.allCases {
+                let rows = CardHistoryService().rows(from: reloaded.history, cardID: cardID,
+                    now: now, language: language)
+                let row = try XCTUnwrap(rows.first)
+                let type: ExpenseCategoryType = category == .essentials ? .essentials : .wants
+                XCTAssertEqual(row.categoryName, type.localizedName(language: language))
+                XCTAssertEqual(row.displayedAmount, -5_000)
+                XCTAssertTrue(row.transfers.isEmpty)
+                XCTAssertEqual(rows.count, 1)
+                if category == .essentials && language == .russian {
+                    let host = UIHostingController(rootView: CardMonthlyHistoryView(rows: rows))
+                    let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 300))
+                    window.rootViewController = host
+                    window.makeKeyAndVisible()
+                    defer { window.isHidden = true }
+                    host.view.layoutIfNeeded()
+                    RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+                    let image = UIGraphicsImageRenderer(bounds: host.view.bounds).image { _ in
+                        host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
+                    }
+                    let attachment = XCTAttachment(image: image)
+                    attachment.name = "Ordinary expense with source category"
+                    attachment.lifetime = .keepAlways
+                    add(attachment)
+                }
+            }
+            XCTAssertEqual(model.state, saved)
+            XCTAssertEqual(reloaded, saved)
+        }
+    }
+
+    func testExpenseHistorySplitsScreenshotAmountsWithoutChangingJournalOrBalances() throws {
+        var initial = makeTestBudgetState()
+        initial.essentials.availableAmount = 60_000
+        initial.wants.availableAmount = 18_000
+        initial.finance.accounts = []
+        let card = ExpenseCardState(kind: .entertainment, name: "Leisure", iconName: "sparkles")
+        initial.wants.cards = [card]
+        let model = AppBudgetViewModel(store: BudgetTestStore(state: initial))
+        let now = Date()
+        try model.registerExpense(category: .wants, cardID: card.id, amount: 20_000,
+                                  for: initial.period, createdAt: now)
+        let saved = try XCTUnwrap(model.state)
+        for language in AppLanguage.allCases {
+            let row = try XCTUnwrap(CardHistoryService().rows(from: saved.history,
+                cardID: card.id, now: now, language: language).first)
+            XCTAssertEqual(row.id, saved.history[0].id)
+            XCTAssertEqual(row.amount, -20_000, "The journal expense remains the full amount")
+            XCTAssertEqual(row.displayedAmount, -18_000)
+            XCTAssertEqual(row.categoryName, ExpenseCategoryType.wants.localizedName(language: language))
+            XCTAssertEqual(row.transfers.map(\.amount), [2_000])
+            XCTAssertEqual(row.transfers.map(\.sourceName), [ExpenseCategoryType.essentials.localizedName(language: language)])
+            XCTAssertEqual(row.previousOverrunCoverage, 0)
+        }
+        try model.registerExpense(category: .wants, cardID: card.id, amount: 10_000,
+            for: initial.period, createdAt: now.addingTimeInterval(1))
+        let rows = CardHistoryService().rows(from: model.historyEntries, cardID: card.id, now: now)
+        XCTAssertEqual(rows.map(\.displayedAmount), [0, -18_000])
+        XCTAssertEqual(rows.map { $0.transfers.map(\.amount) }, [[10_000], [2_000]])
+        XCTAssertEqual(model.state?.essentials.availableAmount, 48_000)
+        XCTAssertEqual(model.state?.wants.remainingAmount, -12_000)
+        XCTAssertEqual(model.historyEntries.count, 2)
+        try model.undoHistoryEntry(id: rows[0].id, now: now.addingTimeInterval(1))
+        XCTAssertEqual(model.state, saved)
+    }
+
+    func testExpenseHistoryListsEveryFundingSourceInPriorityOrderAndRendersAtNarrowWidth() throws {
+        var initial = makeTestBudgetState()
+        initial.essentials.availableAmount = 200
+        initial.wants.availableAmount = 500
+        let card = ExpenseCardState(kind: .shopping, name: "Shopping", iconName: "cart")
+        initial.wants.cards = [card]
+        initial.finance.accounts = [
+            FinanceAccountState(kind: .emergencyFund, name: "Fund", iconName: "shield", balanceAmount: 200),
+            FinanceAccountState(kind: .goal, name: "A long user-entered goal name", iconName: "target", balanceAmount: 150),
+            FinanceAccountState(kind: .savings, name: "Savings", iconName: "banknote", balanceAmount: 100)
+        ]
+        let model = AppBudgetViewModel(store: BudgetTestStore(state: initial))
+        let now = Date()
+        try model.registerExpense(category: .wants, cardID: card.id, amount: 1_000,
+                                  for: initial.period, createdAt: now)
+        let saved = try XCTUnwrap(model.state)
+        let reloaded = try JSONDecoder().decode(AppBudgetState.self, from: JSONEncoder().encode(saved))
+        for language in AppLanguage.allCases {
+            let rows = CardHistoryService().rows(from: reloaded.history, cardID: card.id, now: now,
+                language: language, financeAccounts: reloaded.finance.accounts)
+            let row = try XCTUnwrap(rows.first)
+            XCTAssertEqual(row.displayedAmount, -500)
+            XCTAssertEqual(row.transfers.map(\.amount), [100, 200, 150, 50])
+            XCTAssertEqual(row.transfers.map(\.sourceName), [
+                initial.finance.accounts[2].localizedName(language: language),
+                ExpenseCategoryType.essentials.localizedName(language: language),
+                initial.finance.accounts[1].name,
+                initial.finance.accounts[0].localizedName(language: language)
+            ])
+            XCTAssertEqual(Set(row.transfers.map(\.id)).count, 4)
+            XCTAssertEqual(row.displayedAmount - row.transfers.reduce(0) { $0 + $1.amount }, row.amount)
+            let anotherExpense = CardHistoryRow(id: UUID(), createdAt: now,
+                title: AppLocalization.text("Expense", language: language), amount: -200,
+                currencyCode: "UAH", categoryName: ExpenseCategoryType.essentials.localizedName(language: language))
+            let root = CardMonthlyHistoryView(rows: rows + [anotherExpense])
+                .environment(\.locale, language.locale)
+                .frame(width: 320, height: 400)
+            let host = UIHostingController(rootView: root)
+            let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 400))
+            window.rootViewController = host
+            window.makeKeyAndVisible()
+            host.view.layoutIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+            let image = UIGraphicsImageRenderer(bounds: host.view.bounds).image { _ in
+                host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
+            }
+            let attachment = XCTAttachment(image: image)
+            attachment.name = "Expense and funding sources - \(language.rawValue)"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+            window.isHidden = true
+        }
+        XCTAssertEqual(model.state, saved, "Rendering never changes the ledger")
+    }
+
+    func testExpenseHistoryKeepsUncoveredDebtInExpenseAndDoesNotInventTransfers() throws {
+        var initial = makeTestBudgetState()
+        initial.essentials.availableAmount = 0
+        initial.wants.availableAmount = 500
+        initial.finance.accounts = []
+        let card = ExpenseCardState(kind: .shopping, name: "Shopping", iconName: "cart")
+        initial.wants.cards = [card]
+        let model = AppBudgetViewModel(store: BudgetTestStore(state: initial))
+        let now = Date()
+        try model.registerExpense(category: .wants, cardID: card.id, amount: 1_000,
+                                  for: initial.period, createdAt: now)
+        let row = try XCTUnwrap(CardHistoryService().rows(from: model.historyEntries, cardID: card.id, now: now).first)
+        XCTAssertEqual(row.displayedAmount, -1_000)
+        XCTAssertTrue(row.transfers.isEmpty)
+        XCTAssertEqual(row.categoryName, ExpenseCategoryType.wants.localizedName())
+        XCTAssertEqual(row.previousOverrunCoverage, 0)
+    }
+
+    func testExpenseHistoryDistinguishesFundingOfEarlierDebtFromCurrentExpense() throws {
+        var initial = makeTestBudgetState()
+        initial.wants.availableAmount = -500
+        initial.essentials.availableAmount = 1_000
+        initial.finance.accounts = []
+        let card = ExpenseCardState(kind: .shopping, name: "Shopping", iconName: "cart")
+        initial.wants.cards = [card]
+        let model = AppBudgetViewModel(store: BudgetTestStore(state: initial))
+        let now = Date()
+        try model.registerExpense(category: .wants, cardID: card.id, amount: 100,
+                                  for: initial.period, createdAt: now)
+        let row = try XCTUnwrap(CardHistoryService().rows(from: model.historyEntries, cardID: card.id, now: now).first)
+        XCTAssertEqual(row.amount, -100)
+        XCTAssertEqual(row.displayedAmount, 0)
+        XCTAssertEqual(row.transfers.map(\.amount), [600])
+        XCTAssertEqual(row.previousOverrunCoverage, 500)
+    }
+
+    func testExpenseHistoryKeepsPartiallyUncoveredAmountAndNamesCompletedGoal() throws {
+        var initial = makeTestBudgetState()
+        initial.essentials.availableAmount = 500
+        initial.wants.availableAmount = 100
+        let foodID = initial.essentials.cards[0].id
+        let goal = FinanceAccountState(kind: .goal, name: "Моя машина", iconName: "target",
+                                       balanceAmount: 500, targetAmount: 500)
+        initial.finance.accounts = [goal]
+        let model = AppBudgetViewModel(store: BudgetTestStore(state: initial))
+        let now = Date()
+        try model.registerExpense(category: .essentials, cardID: foodID, amount: 800,
+                                  for: initial.period, createdAt: now)
+        try model.completeGoal(accountID: goal.id, for: initial.period, createdAt: now)
+        let saved = try XCTUnwrap(model.state)
+        XCTAssertTrue(saved.finance.accounts.isEmpty)
+        let reloaded = try JSONDecoder().decode(AppBudgetState.self, from: JSONEncoder().encode(saved))
+        let row = try XCTUnwrap(CardHistoryService().rows(from: reloaded.history,
+            cardID: foodID, now: now, language: .russian, financeAccounts: reloaded.finance.accounts).first)
+        XCTAssertEqual(row.displayedAmount, -500)
+        XCTAssertEqual(row.transfers.map(\.sourceName), [ExpenseCategoryType.wants.localizedName(language: .russian), goal.name])
+        XCTAssertEqual(row.transfers.map(\.amount), [100, 200])
+
+        var partial = initial
+        partial.finance.accounts = []
+        let partialModel = AppBudgetViewModel(store: BudgetTestStore(state: partial))
+        try partialModel.registerExpense(category: .essentials, cardID: foodID, amount: 800,
+                                         for: initial.period, createdAt: now)
+        let partialRow = try XCTUnwrap(CardHistoryService().rows(from: partialModel.historyEntries,
+            cardID: foodID, now: now).first)
+        XCTAssertEqual(partialRow.displayedAmount, -700, "500 own cash plus 200 uncovered debt")
+        XCTAssertEqual(partialRow.transfers.map(\.amount), [100])
+        XCTAssertEqual(partialRow.previousOverrunCoverage, 0)
+    }
+
+    func testFinanceDepositDoesNotShowPreviousOverrunNote() {
+        let row = CardHistoryRow(id: UUID(), createdAt: Date(), title: "Deposit", amount: 100, currencyCode: "UAH")
+        XCTAssertEqual(row.displayedAmount, 100)
+        XCTAssertEqual(row.previousOverrunCoverage, 0)
+    }
+
+    func testAutomaticCoverageKeepsVisibleOverrunAndShowsOnlyCarriedDebtNextMonth() throws {
+        var state = makeTestBudgetState()
+        state.period = BudgetPeriod(year: 2026, month: 9)
+        state.essentials.availableAmount = 2_000
+        state.wants.availableAmount = 500
+        let card = ExpenseCardState(kind: .shopping, name: "Shopping", iconName: "cart")
+        state.wants.cards = [card]
+        let engine = CoreBudgetEngine()
+        try engine.registerExpense(category: .wants, cardID: card.id, amount: 1_000, for: state.period, in: &state)
+        let covered = try XCTUnwrap(AppBudgetPresentationAdapter.distribution(from: state)
+            .categoryAllocations.first { $0.type == .wants })
+        XCTAssertEqual(covered.allocatedAmount, 500)
+        XCTAssertEqual(covered.remainingAmount, -500)
+        XCTAssertEqual(covered.availableAmount, 0)
+        let header = CategoryHeaderView(category: covered, currencyCode: "UAH",
+            isExpanded: false, isInteractive: true, onTap: {})
+        XCTAssertEqual(header.remainingTitle, AppLocalization.text("Over limit"))
+        var debt = state
+        debt.essentials.availableAmount = 0
+        try engine.registerExpense(category: .wants, cardID: card.id, amount: 300, for: debt.period, in: &debt)
+        engine.rolloverIfNeeded(to: BudgetPeriod(year: 2026, month: 10), in: &debt)
+        let carried = try XCTUnwrap(AppBudgetPresentationAdapter.distribution(from: debt)
+            .categoryAllocations.first { $0.type == .wants })
+        XCTAssertEqual(carried.allocatedAmount, -300)
+        XCTAssertEqual(carried.remainingAmount, -300)
+        XCTAssertEqual(carried.monthlyExpenseAmount, 0)
+        let root = VStack(spacing: 20) {
+            ForEach(Array([covered, carried].enumerated()), id: \.offset) { _, category in
+                CategoryHeaderView(category: category, currencyCode: "UAH", isExpanded: false,
+                    isInteractive: true, onTap: {})
+                    .background(AppTheme.panelBackground, in: RoundedRectangle(cornerRadius: 12))
+            }
+        }.padding(16).background(AppTheme.appBackground)
+        let host = UIHostingController(rootView: root)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 500))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        host.view.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        let image = UIGraphicsImageRenderer(bounds: host.view.bounds).image { _ in
+            host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
+        }
+        let attachment = XCTAttachment(image: image)
+        attachment.name = "Covered monthly overrun and carried uncovered debt"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
     func testCustomCardManagementActionsRenderHideAndDeleteAtNarrowWidth() {
         let root = CardManagementActionsView(onHide: {}, onDelete: {})
             .padding(16)
@@ -371,18 +631,16 @@ final class HistoryPresentationTests: XCTestCase {
         }
     }
 
-    func testIncomeDraftCancelDiscardsAmountAndPendingConfirmation() {
+    func testIncomeDraftCancelDiscardsAmount() {
         var draft = IncomeEntryDraft()
         draft.show()
         draft.amountInput = "1250"
-        XCTAssertTrue(draft.prepareSubmission())
-        XCTAssertEqual(draft.pendingAmount, 1_250)
+        XCTAssertEqual(draft.submissionAmount, 1_250)
 
         draft.cancel()
         XCTAssertFalse(draft.isVisible)
         XCTAssertTrue(draft.amountInput.isEmpty)
-        XCTAssertNil(draft.pendingAmount)
-        XCTAssertFalse(draft.prepareSubmission())
+        XCTAssertNil(draft.submissionAmount)
 
         draft.show()
         XCTAssertTrue(draft.isVisible)
@@ -396,15 +654,15 @@ final class HistoryPresentationTests: XCTestCase {
         for input in ["", "0", "-10", "12a3", "1000000001"] {
             draft.amountInput = input
             XCTAssertFalse(draft.canSubmit, input)
-            XCTAssertFalse(draft.prepareSubmission(), input)
-            XCTAssertNil(draft.pendingAmount)
+            XCTAssertNil(draft.submissionAmount, input)
         }
         draft.amountInput = "1250"
         draft.show()
         XCTAssertEqual(draft.amountInput, "1250")
         XCTAssertTrue(draft.canSubmit)
-        XCTAssertTrue(draft.prepareSubmission())
-        XCTAssertEqual(draft.pendingAmount, 1_250)
+        XCTAssertEqual(draft.submissionAmount, 1_250)
+        draft.amountInput = "1500"
+        XCTAssertEqual(draft.submissionAmount, 1_500)
     }
 
     func testIncomeDraftClearingDoesNotSubmitOrCloseInput() {
@@ -414,8 +672,7 @@ final class HistoryPresentationTests: XCTestCase {
         draft.amountInput = ""
         XCTAssertTrue(draft.isVisible)
         XCTAssertFalse(draft.canSubmit)
-        XCTAssertFalse(draft.prepareSubmission())
-        XCTAssertNil(draft.pendingAmount)
+        XCTAssertNil(draft.submissionAmount)
     }
 
     func testIncomePanelRendersSharedAmountCardAndKeypadAtNarrowWidth() {
@@ -593,7 +850,9 @@ final class HistoryPresentationTests: XCTestCase {
                            AppLocalization.text("Manual emergency fund deposit", language: language))
             let summary = BudgetStatisticsService().buildSummary(from: events)
             XCTAssertEqual(summary.totalIncome, 50)
-            XCTAssertEqual(summary.totalExpense, 150)
+            // The two expenses have already used 50 from the goal. Completing
+            // it consumes only its remaining 50, not its original 100 again.
+            XCTAssertEqual(summary.totalExpense, 100)
             XCTAssertEqual(decoded, saved)
             let rows = CardHistoryService().rows(from: decoded.history, cardID: food.id, now: now, language: language)
             XCTAssertEqual(rows.first?.title, AppLocalization.text("Expense", language: language))

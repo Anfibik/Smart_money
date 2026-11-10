@@ -203,9 +203,11 @@ struct AppBudgetOperationDelta: Codable, Hashable {
     let periodOpeningAmount: BudgetAmountDelta?
     let periodIncomeAmount: BudgetAmountDelta?
     let essentialsAvailableAmount: BudgetAmountDelta?
+    let essentialsPeriodCoverageAmount: BudgetAmountDelta?
     let essentialsPeriodOpeningAmount: BudgetAmountDelta?
     let essentialsPeriodIncomeAmount: BudgetAmountDelta?
     let wantsAvailableAmount: BudgetAmountDelta?
+    let wantsPeriodCoverageAmount: BudgetAmountDelta?
     let wantsPeriodOpeningAmount: BudgetAmountDelta?
     let wantsPeriodIncomeAmount: BudgetAmountDelta?
     let financeUnallocatedAmount: BudgetAmountDelta?
@@ -253,6 +255,7 @@ struct AppBudgetOperationDelta: Codable, Hashable {
             before.essentials.availableAmount,
             after.essentials.availableAmount
         )
+        essentialsPeriodCoverageAmount = Self.change(before.essentials.periodCoverageAmount, after.essentials.periodCoverageAmount)
         essentialsPeriodOpeningAmount = Self.change(
             before.essentials.periodOpeningAmount,
             after.essentials.periodOpeningAmount
@@ -265,6 +268,7 @@ struct AppBudgetOperationDelta: Codable, Hashable {
             before.wants.availableAmount,
             after.wants.availableAmount
         )
+        wantsPeriodCoverageAmount = Self.change(before.wants.periodCoverageAmount, after.wants.periodCoverageAmount)
         wantsPeriodOpeningAmount = Self.change(
             before.wants.periodOpeningAmount,
             after.wants.periodOpeningAmount
@@ -303,9 +307,11 @@ struct AppBudgetOperationDelta: Codable, Hashable {
         case periodOpeningAmount
         case periodIncomeAmount
         case essentialsAvailableAmount
+        case essentialsPeriodCoverageAmount
         case essentialsPeriodOpeningAmount
         case essentialsPeriodIncomeAmount
         case wantsAvailableAmount
+        case wantsPeriodCoverageAmount
         case wantsPeriodOpeningAmount
         case wantsPeriodIncomeAmount
         case financeUnallocatedAmount
@@ -323,9 +329,11 @@ struct AppBudgetOperationDelta: Codable, Hashable {
         periodOpeningAmount = try container.decodeIfPresent(BudgetAmountDelta.self, forKey: .periodOpeningAmount)
         periodIncomeAmount = try container.decodeIfPresent(BudgetAmountDelta.self, forKey: .periodIncomeAmount)
         essentialsAvailableAmount = try container.decodeIfPresent(BudgetAmountDelta.self, forKey: .essentialsAvailableAmount)
+        essentialsPeriodCoverageAmount = try container.decodeIfPresent(BudgetAmountDelta.self, forKey: .essentialsPeriodCoverageAmount)
         essentialsPeriodOpeningAmount = try container.decodeIfPresent(BudgetAmountDelta.self, forKey: .essentialsPeriodOpeningAmount)
         essentialsPeriodIncomeAmount = try container.decodeIfPresent(BudgetAmountDelta.self, forKey: .essentialsPeriodIncomeAmount)
         wantsAvailableAmount = try container.decodeIfPresent(BudgetAmountDelta.self, forKey: .wantsAvailableAmount)
+        wantsPeriodCoverageAmount = try container.decodeIfPresent(BudgetAmountDelta.self, forKey: .wantsPeriodCoverageAmount)
         wantsPeriodOpeningAmount = try container.decodeIfPresent(BudgetAmountDelta.self, forKey: .wantsPeriodOpeningAmount)
         wantsPeriodIncomeAmount = try container.decodeIfPresent(BudgetAmountDelta.self, forKey: .wantsPeriodIncomeAmount)
         financeUnallocatedAmount = try container.decodeIfPresent(BudgetAmountDelta.self, forKey: .financeUnallocatedAmount)
@@ -347,9 +355,11 @@ struct AppBudgetOperationDelta: Codable, Hashable {
             && periodOpeningAmount == nil
             && periodIncomeAmount == nil
             && essentialsAvailableAmount == nil
+            && essentialsPeriodCoverageAmount == nil
             && essentialsPeriodOpeningAmount == nil
             && essentialsPeriodIncomeAmount == nil
             && wantsAvailableAmount == nil
+            && wantsPeriodCoverageAmount == nil
             && wantsPeriodOpeningAmount == nil
             && wantsPeriodIncomeAmount == nil
             && financeUnallocatedAmount == nil
@@ -367,9 +377,11 @@ struct AppBudgetOperationDelta: Codable, Hashable {
             && Self.validSigned(periodOpeningAmount)
             && Self.valid(periodIncomeAmount)
             && Self.validSigned(essentialsAvailableAmount)
+            && Self.valid(essentialsPeriodCoverageAmount)
             && Self.validSigned(essentialsPeriodOpeningAmount)
             && Self.valid(essentialsPeriodIncomeAmount)
             && Self.validSigned(wantsAvailableAmount)
+            && Self.valid(wantsPeriodCoverageAmount)
             && Self.validSigned(wantsPeriodOpeningAmount)
             && Self.valid(wantsPeriodIncomeAmount)
             && Self.valid(financeUnallocatedAmount)
@@ -400,6 +412,7 @@ struct AppBudgetOperationDelta: Codable, Hashable {
             essentialsAvailableAmount,
             value: &updated.essentials.availableAmount
         )
+        try Self.restore(essentialsPeriodCoverageAmount, value: &updated.essentials.periodCoverageAmount)
         try Self.restore(
             essentialsPeriodOpeningAmount,
             value: &updated.essentials.periodOpeningAmount
@@ -409,6 +422,7 @@ struct AppBudgetOperationDelta: Codable, Hashable {
             value: &updated.essentials.periodIncomeAmount
         )
         try Self.restore(wantsAvailableAmount, value: &updated.wants.availableAmount)
+        try Self.restore(wantsPeriodCoverageAmount, value: &updated.wants.periodCoverageAmount)
         try Self.restore(
             wantsPeriodOpeningAmount,
             value: &updated.wants.periodOpeningAmount

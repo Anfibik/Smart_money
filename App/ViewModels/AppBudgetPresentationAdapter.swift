@@ -24,11 +24,12 @@ enum AppBudgetPresentationAdapter {
             )
         }
 
+        let budgets = state.periodCategoryBudgetAmounts
         return BudgetDistribution(
             income: state.periodIncomeAmount,
             categoryAllocations: [
-                sharedAllocation(state.essentials, type: .essentials),
-                sharedAllocation(state.wants, type: .wants),
+                sharedAllocation(state.essentials, type: .essentials, budgetAmount: budgets[.essentials, default: 0]),
+                sharedAllocation(state.wants, type: .wants, budgetAmount: budgets[.wants, default: 0]),
                 financeAllocation(state.finance, state: state, categoryID: financeCategoryID)
             ]
         )
@@ -73,9 +74,11 @@ enum AppBudgetPresentationAdapter {
                 )
             },
             affectsStatistics: presentation.affectsStatistics,
-            hasInternalMovements: operation.kind == .financeExpense && entry.undoDelta.financeBalanceAmounts.contains {
+            hasInternalMovements: (operation.kind == .expense
+                && (entry.undoDelta.essentialsPeriodCoverageAmount != nil || entry.undoDelta.wantsPeriodCoverageAmount != nil))
+                || (operation.kind == .financeExpense && entry.undoDelta.financeBalanceAmounts.contains {
                 $0.id != operation.accountID
-            },
+            }),
             isInformational: operation.kind == .currencyDeposit || operation.kind == .currencyWithdrawal
         )
     }
@@ -170,7 +173,8 @@ enum AppBudgetPresentationAdapter {
 
     private static func sharedAllocation(
         _ category: SharedCategoryBudgetState,
-        type: ExpenseCategoryType
+        type: ExpenseCategoryType,
+        budgetAmount: Double
     ) -> CategoryAllocation {
         let cards = category.cards.filter { !$0.isArchived }.map { card in
             SubcategoryAllocation(
@@ -195,7 +199,7 @@ enum AppBudgetPresentationAdapter {
             type: type,
             percentage: category.allocationPercentage,
             budgetBehavior: .sharedPool,
-            allocatedAmount: money(category.periodTrackedAmount),
+            allocatedAmount: signedMoney(budgetAmount),
             availableAmount: signedMoney(category.availableAmount),
             spentAmount: money(category.periodSpentAmount),
             remainingAmount: signedMoney(category.remainingAmount),

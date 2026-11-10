@@ -14,24 +14,14 @@ struct CardMonthlyHistoryView: View {
                         .padding(.vertical, 28)
                 } else {
                     LazyVStack(spacing: 14) {
-                        ForEach(rows) { row in
-                            HStack {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(row.title)
-                                        .font(.caption.weight(.medium))
-                                    Text(AppDateFormatter.string(row.createdAt, style: .cardTimestamp))
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
-                                }
-
-                                Spacer(minLength: 8)
-
-                                Text(amountText(row))
-                                    .font(.caption.monospacedDigit().weight(.semibold))
-                                    .foregroundStyle(row.amount >= 0 ? AppTheme.positive : AppTheme.negative)
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.7)
+                        ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                            if index > 0 {
+                                Rectangle()
+                                    .fill(AppTheme.primaryText.opacity(0.4))
+                                    .frame(height: 1)
+                                    .accessibilityHidden(true)
                             }
+                            historyEntry(row)
                         }
                     }
                 }
@@ -44,11 +34,68 @@ struct CardMonthlyHistoryView: View {
         .clipShape(RoundedRectangle(cornerRadius: 16))
     }
 
-    private func amountText(_ row: CardHistoryRow) -> String {
-        let sign = row.amount >= 0 ? "+" : "−"
+    private func historyEntry(_ row: CardHistoryRow) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                Text(row.title)
+                    .font(.caption.weight(.medium))
+                Text(AppDateFormatter.string(row.createdAt, style: .cardTimestamp))
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if let categoryName = row.categoryName {
+                labeledAmount(categoryName, amount: row.displayedAmount,
+                              currencyCode: row.currencyCode, color: amountColor(row.displayedAmount))
+            } else {
+                amountLabel(row.displayedAmount, currencyCode: row.currencyCode,
+                            color: amountColor(row.displayedAmount))
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+            }
+            ForEach(row.transfers) { transfer in
+                labeledAmount(transfer.sourceName, amount: -transfer.amount,
+                              currencyCode: row.currencyCode, color: AppTheme.accent)
+            }
+            if row.previousOverrunCoverage > 0 {
+                Text(AppLocalization.format("Including previous overrun: %@",
+                    AppCurrencyFormatter.string(row.previousOverrunCoverage, currencyCode: row.currencyCode)))
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func labeledAmount(_ title: String, amount: Double, currencyCode: String,
+                               color: Color) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(title)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            amountLabel(amount, currencyCode: currencyCode, color: color)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func amountLabel(_ amount: Double, currencyCode: String, color: Color) -> some View {
+        Text(amountText(amount, currencyCode: currencyCode))
+            .font(.caption.monospacedDigit().weight(.semibold))
+            .foregroundStyle(color)
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+    }
+
+    private func amountColor(_ amount: Double) -> Color {
+        if abs(amount) < 0.005 { return AppTheme.primaryText.opacity(0.6) }
+        return amount > 0 ? AppTheme.positive : AppTheme.negative
+    }
+
+    private func amountText(_ amount: Double, currencyCode: String) -> String {
+        let sign = abs(amount) < 0.005 ? "" : (amount > 0 ? "+" : "−")
         return sign + AppCurrencyFormatter.string(
-            abs(row.amount),
-            currencyCode: row.currencyCode
+            abs(amount),
+            currencyCode: currencyCode
         )
     }
 }

@@ -9,9 +9,51 @@ import XCTest
 final class LocalizationQATests: XCTestCase {
     func testExpenseCardGridAdaptsToAllTextSizes() {
         for size in DynamicTypeSize.allCases {
-            let expected = size.isAccessibilitySize ? 1 : (size >= .xxLarge ? 2 : 3)
-            XCTAssertEqual(CategoryCardLayout.columnCount(for: size), expected)
+            let expected = size.isAccessibilitySize ? 1 : (size >= .xxLarge ? 2 : 4)
+            let layout = CategoryCardLayout(for: size)
+            XCTAssertEqual(layout.columnCount, expected)
+            XCTAssertEqual(layout.scale, expected == 4 ? 0.75 : 1)
         }
+    }
+
+    func testCompactGridFitsFourEqualCardsOnPhoneWidths() throws {
+        let model = try fixture()
+        let before = model.state
+        for category in model.distribution.categoryAllocations {
+            let order = model.orderedCardIDs(in: category.type)
+            let visibleIDs = Set(category.subcategoryAllocations.filter(\.isVisible).map(\.id))
+            let visibleOrder = order.filter { visibleIDs.contains($0) }
+            XCTAssertGreaterThanOrEqual(visibleOrder.count, 4)
+            for width: CGFloat in [320, 390] {
+                let root = CategoryExpandedContentView(category: category, currencyCode: "UAH",
+                    showsAddSubcategoryButton: true, canAddSubcategory: true,
+                    onSubcategoryTap: { _ in }, orderedCardIDs: order,
+                    onMoveCard: { _, _ in false }, onAddTap: {})
+                    .padding(.horizontal, 16)
+                    .environment(\.dynamicTypeSize, .large)
+                try inspect(root, size: CGSize(width: width, height: 460)) { view in
+                    let surfaces = descendants(of: view)
+                    let frames = try visibleOrder.prefix(5).map { id in
+                        let surface = try XCTUnwrap(surfaces.first {
+                            $0.accessibilityIdentifier == "category.card.\(id.uuidString)"
+                        })
+                        return surface.convert(surface.bounds, to: view)
+                    }
+                    let first = try XCTUnwrap(frames.first)
+                    for (column, frame) in frames.prefix(4).enumerated() {
+                        XCTAssertEqual(frame.width, (width - 52 - 18) / 4, accuracy: 1)
+                        XCTAssertEqual(frame.height, 82.5, accuracy: 1)
+                        XCTAssertEqual(frame.minY, first.minY, accuracy: 1)
+                        XCTAssertEqual(frame.minX, first.minX + CGFloat(column) * (first.width + 6), accuracy: 1)
+                    }
+                    if frames.count == 5 {
+                        XCTAssertEqual(frames[4].minX, first.minX, accuracy: 1)
+                        XCTAssertEqual(frames[4].minY, first.maxY + 6, accuracy: 1)
+                    }
+                }
+            }
+        }
+        XCTAssertEqual(model.state, before)
     }
 
     func testCurrencyAndPeriodControlsGrowWithoutChangingInputOrSelection() throws {
@@ -57,8 +99,9 @@ final class LocalizationQATests: XCTestCase {
                         .padding(.horizontal, 16)
                     AmountEntryCardView(amountInput: .constant("12345"), currencyCode: "UAH")
                         .padding(.horizontal, 16)
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8),
-                                             count: CategoryCardLayout.columnCount(for: size)), spacing: 8) {
+                    let layout = CategoryCardLayout(for: size)
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: layout.spacing),
+                                             count: layout.columnCount), spacing: layout.spacing) {
                         ForEach(Array(cards)) { card in
                             SubcategoryCardView(subcategory: card, currencyCode: "UAH",
                                                 amountStatus: CardAmountIndicator.status(for: card, in: category), onTap: {})
@@ -126,6 +169,7 @@ final class LocalizationQATests: XCTestCase {
         let model = try fixture()
         let distribution = model.distribution
         let essentials = try XCTUnwrap(distribution.categoryAllocations.first { $0.type == .essentials })
+        let finance = try XCTUnwrap(distribution.categoryAllocations.first { $0.type == .savings })
         let goal = try XCTUnwrap(model.state?.finance.accounts.first { $0.kind == .goal })
         let fund = try XCTUnwrap(model.state?.finance.accounts.first { $0.kind == .emergencyFund })
         let currency = try XCTUnwrap(model.state?.finance.accounts.first { $0.kind == .currencySavings })
@@ -142,7 +186,7 @@ final class LocalizationQATests: XCTestCase {
             }, name: "categories-" + name, size: size, dynamicType: dynamicType)
             try render(ScrollView {
                 CategoryAccordionView(financeViewModel: model, distribution: distribution, currencyCode: "UAH",
-                                      expandedCategoryIDs: .constant([essentials.id])).padding(16)
+                                      expandedCategoryIDs: .constant([essentials.id, finance.id])).padding(16)
             }, name: "expense-cards-" + name, size: size, dynamicType: dynamicType)
             try render(FinanceAccountSheetView(viewModel: model, accountID: goal.id),
                        name: "goal-" + name, size: size, dynamicType: dynamicType)

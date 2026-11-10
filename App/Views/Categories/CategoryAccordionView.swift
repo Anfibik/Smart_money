@@ -30,8 +30,9 @@ struct CategoryAccordionView: View {
             .sheet(item: $expenseTarget) { target in
                 ExpenseSheetView(
                     target: target, currencyCode: currencyCode,
-                    currentCardAmount: distribution.categoryAllocations.first { $0.type == target.categoryType }?.availableAmount ?? 0,
+                    currentCardAmount: distribution.categoryAllocations.first { $0.type == target.categoryType }?.remainingAmount ?? 0,
                     historyEntries: financeViewModel.historyEntries,
+                    financeAccounts: financeViewModel.state?.finance.accounts ?? [],
                     managementDestination: editor(target.editTarget, embedded: true),
                     expenseInput: $expenseInput,
                     onPay: { amount in

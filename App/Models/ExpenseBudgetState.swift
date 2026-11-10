@@ -140,7 +140,10 @@ struct SharedCategoryBudgetState: Identifiable, Codable, Hashable {
     let id: UUID
     let kind: SharedExpenseCategoryKind
     var allocationPercentage: Double
+    /// Actual money, including coverage received from other sources.
     var availableAmount: Double
+    /// Current-month internal funding excluded from this category's budget.
+    var periodCoverageAmount: Double
     /// Остаток категории на начало текущего месяца. После перехода месяца
     /// значение фиксируется и не меняется от новых операций.
     var periodOpeningAmount: Double
@@ -154,6 +157,7 @@ struct SharedCategoryBudgetState: Identifiable, Codable, Hashable {
         kind: SharedExpenseCategoryKind,
         allocationPercentage: Double,
         availableAmount: Double = 0,
+        periodCoverageAmount: Double = 0,
         periodOpeningAmount: Double = 0,
         periodIncomeAmount: Double = 0,
         cards: [ExpenseCardState],
@@ -163,6 +167,7 @@ struct SharedCategoryBudgetState: Identifiable, Codable, Hashable {
         self.kind = kind
         self.allocationPercentage = CoreBudgetValue.percentage(allocationPercentage)
         self.availableAmount = CoreBudgetValue.signedAmount(availableAmount)
+        self.periodCoverageAmount = CoreBudgetValue.amount(periodCoverageAmount)
         self.periodOpeningAmount = CoreBudgetValue.signedAmount(periodOpeningAmount)
         self.periodIncomeAmount = CoreBudgetValue.amount(periodIncomeAmount)
         self.cards = cards
@@ -175,6 +180,7 @@ struct SharedCategoryBudgetState: Identifiable, Codable, Hashable {
         case kind
         case allocationPercentage
         case availableAmount
+        case periodCoverageAmount
         case periodOpeningAmount
         case periodIncomeAmount
         case cards
@@ -183,11 +189,17 @@ struct SharedCategoryBudgetState: Identifiable, Codable, Hashable {
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
+        let coverage = try container.decodeIfPresent(Double.self, forKey: .periodCoverageAmount) ?? 0
+        guard coverage.isFinite, coverage >= 0, coverage * 100 <= Double(Int64(1) << 52) else {
+            throw DecodingError.dataCorruptedError(forKey: .periodCoverageAmount, in: container,
+                debugDescription: "Invalid current-month coverage amount")
+        }
         self.init(
             id: try container.decode(UUID.self, forKey: .id),
             kind: try container.decode(SharedExpenseCategoryKind.self, forKey: .kind),
             allocationPercentage: try container.decode(Double.self, forKey: .allocationPercentage),
             availableAmount: try container.decode(Double.self, forKey: .availableAmount),
+            periodCoverageAmount: coverage,
             periodOpeningAmount: try container.decodeIfPresent(Double.self, forKey: .periodOpeningAmount) ?? 0,
             periodIncomeAmount: try container.decode(Double.self, forKey: .periodIncomeAmount),
             cards: try container.decode([ExpenseCardState].self, forKey: .cards),
@@ -196,7 +208,7 @@ struct SharedCategoryBudgetState: Identifiable, Codable, Hashable {
     }
 
     var remainingAmount: Double {
-        availableAmount
+        CoreBudgetValue.signedAmount(availableAmount - periodCoverageAmount)
     }
 
     var periodSpentAmount: Double {
@@ -204,6 +216,8 @@ struct SharedCategoryBudgetState: Identifiable, Codable, Hashable {
     }
 
     var periodTrackedAmount: Double {
+        // Net funding. The gross displayed budget also includes outgoing
+        // coverage recovered by AppBudgetState from the expense journal.
         remainingAmount + periodSpentAmount
     }
 }

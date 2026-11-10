@@ -219,7 +219,8 @@ final class CurrentBudgetModelIntegrationTests: XCTestCase {
         )
 
         let essentials = try category(.essentials, in: viewModel)
-        XCTAssertEqual(essentials.availableAmount, -1, accuracy: 0.0001)
+        XCTAssertEqual(essentials.availableAmount, 0, accuracy: 0.0001)
+        XCTAssertEqual(essentials.remainingAmount, -1, accuracy: 0.0001)
         XCTAssertEqual(viewModel.historyEvents.count, 2)
     }
 

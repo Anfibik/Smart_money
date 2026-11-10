@@ -114,9 +114,28 @@ struct AppBudgetState: Codable, Hashable {
     }
 
     var domesticRemainingAmount: Double {
-        essentials.remainingAmount
-            + wants.remainingAmount
+        essentials.availableAmount
+            + wants.availableAmount
             + finance.domesticBalanceAmount(baseCurrencyCode: currencyCode)
+    }
+
+    /// Funding another category reduces cash, not the donor's monthly budget.
+    /// Deriving outgoing coverage from the journal also repairs the display
+    /// for already saved operations, without changing balances or file format.
+    var periodCategoryBudgetAmounts: [SharedExpenseCategoryKind: Double] {
+        var provided: [SharedExpenseCategoryKind: Double] = [:]
+        for entry in history where entry.operation.kind == .expense && entry.undoDelta.periodAfter == period {
+            guard let recipient = entry.operation.category else { continue }
+            let donor: SharedExpenseCategoryKind = recipient == .essentials ? .wants : .essentials
+            let change = donor == .essentials
+                ? entry.undoDelta.essentialsAvailableAmount : entry.undoDelta.wantsAvailableAmount
+            guard let change, change.beforeAmount > change.afterAmount else { continue }
+            provided[donor, default: 0] += change.beforeAmount - change.afterAmount
+        }
+        return [
+            .essentials: CoreBudgetValue.signedAmount(essentials.periodTrackedAmount + provided[.essentials, default: 0]),
+            .wants: CoreBudgetValue.signedAmount(wants.periodTrackedAmount + provided[.wants, default: 0])
+        ]
     }
 
     var hasValidInvariants: Bool {
@@ -174,6 +193,7 @@ struct AppBudgetState: Codable, Hashable {
             kind: forcedKind,
             allocationPercentage: category.allocationPercentage,
             availableAmount: category.availableAmount,
+            periodCoverageAmount: category.periodCoverageAmount,
             periodOpeningAmount: category.periodOpeningAmount,
             periodIncomeAmount: category.periodIncomeAmount,
             cards: category.cards,
@@ -185,6 +205,9 @@ struct AppBudgetState: Codable, Hashable {
         guard category.allocationPercentage.isFinite,
               (0...100).contains(category.allocationPercentage),
               category.availableAmount.isFinite,
+              category.periodCoverageAmount.isFinite,
+              category.periodCoverageAmount >= 0,
+              category.periodCoverageAmount * 100 <= Double(Int64(1) << 52),
               category.periodOpeningAmount.isFinite,
               category.periodIncomeAmount.isFinite,
               category.periodIncomeAmount >= 0,

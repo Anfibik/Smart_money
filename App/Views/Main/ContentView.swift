@@ -6,7 +6,6 @@ struct ContentView: View {
     @StateObject private var budgetViewModel: AppBudgetViewModel
     private let installMetadataService = AppInstallMetadataService()
     @State private var incomeDraft = IncomeEntryDraft()
-    @State private var isIncomeDestinationPickerPresented = false
     @State private var isShowingInitialSetup = false
     @State private var didBootstrapInitialSetup = false
     @State private var isShowingResetSetupAlert = false
@@ -113,7 +112,7 @@ struct ContentView: View {
                 IncomeEntryPanelView(
                     draft: $incomeDraft,
                     currencyCode: budgetViewModel.settings.currencyCode,
-                    onSubmit: presentIncomeDestinationPicker,
+                    onSubmit: submitIncome,
                     onCancel: collapseIncomeInput
                 )
                 .padding(.horizontal, 16)
@@ -168,49 +167,6 @@ struct ContentView: View {
             }
         } message: {
             Text(AppLocalization.text("You will need to set up the default cards again."))
-        }
-        .confirmationDialog(
-            AppLocalization.text("Where should the deposit go?"),
-            isPresented: $isIncomeDestinationPickerPresented,
-            titleVisibility: .visible
-        ) {
-            Button(AppLocalization.text("Overall budget")) {
-                submitIncome(to: .overallBudget)
-            }
-
-            if let cushion = financeAccount(kind: .emergencyFund) {
-                Button(AppLocalization.text("Emergency fund")) {
-                    submitIncome(to: .financeAccount(
-                        id: cushion.id,
-                        kind: cushion.kind
-                    ))
-                }
-            }
-
-            if let savings = financeAccount(kind: .savings) {
-                Button(AppLocalization.text("Savings")) {
-                    submitIncome(to: .financeAccount(
-                        id: savings.id,
-                        kind: savings.kind
-                    ))
-                }
-            }
-
-            ForEach(goalAccounts) { goal in
-                Button(goal.name) {
-                    submitIncome(to: .financeAccount(
-                        id: goal.id,
-                        kind: goal.kind
-                    ))
-                }
-                .disabled((goal.remainingToTargetAmount ?? 0) <= 0)
-            }
-
-            Button(AppLocalization.text("Cancel"), role: .cancel) {
-                incomeDraft.pendingAmount = nil
-            }
-        } message: {
-            Text(AppLocalization.text("Choose where the entire amount should go."))
         }
     }
 
@@ -319,51 +275,16 @@ struct ContentView: View {
         expandedCategoryIDs = initialIDs
     }
 
-    private var goalAccounts: [FinanceAccountState] {
-        budgetViewModel.state?.finance.accounts.filter { $0.kind == .goal } ?? []
-    }
-
-    private func financeAccount(kind: FinanceAccountKind) -> FinanceAccountState? {
-        budgetViewModel.state?.finance.accounts.first { $0.kind == kind }
-    }
-
-    private func presentIncomeDestinationPicker() {
-        guard incomeDraft.prepareSubmission() else { return }
-        isIncomeDestinationPickerPresented = true
-    }
-
-    private func submitIncome(to destination: IncomeDestination) {
-        guard let value = incomeDraft.pendingAmount else { return }
+    private func submitIncome() {
         Task {
+            guard !budgetViewModel.isSaving, let value = incomeDraft.submissionAmount else { return }
+            let now = Date()
             do {
-                try await budgetViewModel.performSavedAction {
-                    switch destination {
-                    case .overallBudget:
-                        try budgetViewModel.addIncome(
-                            value,
-                            for: BudgetPeriod(date: Date())
-                        )
-                    case let .financeAccount(id, kind):
-                        let operation: FinanceOperation
-                        switch kind {
-                        case .emergencyFund:
-                            operation = .depositEmergencyFund(accountID: id, amount: value)
-                        case .savings:
-                            operation = .depositSavings(accountID: id, amount: value)
-                        case .goal:
-                            operation = .depositGoal(accountID: id, amount: value)
-                        case .currencySavings:
-                            return
-                        }
-                        try budgetViewModel.performFinanceOperation(
-                            operation,
-                            for: BudgetPeriod(date: Date())
-                        )
-                    }
+                try await budgetViewModel.performSavedAction(now: now) {
+                    try budgetViewModel.addIncome(value, for: BudgetPeriod(date: now), createdAt: now)
                 }
                 collapseIncomeInput()
             } catch {
-                incomeDraft.pendingAmount = nil
                 budgetViewModel.showOperationError(error)
             }
         }
@@ -380,7 +301,6 @@ struct ContentView: View {
 
     private func collapseIncomeInput() {
         withAnimation(.easeInOut(duration: 0.22)) {
-            isIncomeDestinationPickerPresented = false
             incomeDraft.cancel()
         }
     }
@@ -445,11 +365,6 @@ struct ContentView: View {
         didInitializeCategoryExpansion = false
         isShowingInitialSetup = true
     }
-}
-
-private enum IncomeDestination {
-    case overallBudget
-    case financeAccount(id: UUID, kind: FinanceAccountKind)
 }
 
 private extension StorageRecoveryReport {

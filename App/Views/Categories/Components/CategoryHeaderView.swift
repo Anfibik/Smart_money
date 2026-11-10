@@ -11,6 +11,10 @@ struct CategoryHeaderView: View {
         categoryUsesSharedPool && !isExpanded
     }
 
+    var remainingTitle: String {
+        categoryHasDeficit ? AppLocalization.text("Over limit") : AppLocalization.text("Remaining")
+    }
+
     var body: some View {
         Group {
             if isInteractive {
@@ -95,7 +99,7 @@ struct CategoryHeaderView: View {
     private var budgetSummary: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             summaryAmount(
-                AppLocalization.text("Remaining"), value: currency(category.remainingAmount),
+                remainingTitle, value: currency(category.remainingAmount),
                 color: categoryHasDeficit ? AppTheme.negative : AppTheme.primaryText.opacity(0.8),
                 alignment: .leading, fontSize: 12
             )
@@ -105,7 +109,8 @@ struct CategoryHeaderView: View {
             )
             summaryAmount(
                 AppLocalization.text("Budget"), value: currency(category.allocatedAmount),
-                color: AppTheme.primaryText.opacity(0.8), alignment: .trailing, fontSize: 12
+                color: category.allocatedAmount < -0.005 ? AppTheme.negative : AppTheme.primaryText.opacity(0.8),
+                alignment: .trailing, fontSize: 12
             )
         }
         .padding(.top, 2)

@@ -1872,29 +1872,6 @@
         }
       }
     },
-    "Choose where the entire amount should go." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Choose where the entire amount should go."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Выберите назначение для всей введённой суммы."
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Виберіть призначення для всієї введеної суми."
-          }
-        }
-      }
-    },
     "Choose your financial strategy" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -3390,6 +3367,29 @@
         }
       }
     },
+    "Financial card" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Financial card"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Финансовая карточка"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Фінансова картка"
+          }
+        }
+      }
+    },
     "Finances" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -4264,6 +4264,29 @@
         }
       }
     },
+    "Including previous overrun: %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Including previous overrun: %@"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "В том числе покрытие прошлого перелимита: %@"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Зокрема покриття попереднього перевищення ліміту: %@"
+          }
+        }
+      }
+    },
     "Internal transfer" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -5115,29 +5138,6 @@
         }
       }
     },
-    "Overall budget" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Overall budget"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Общий бюджет"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Загальний бюджет"
-          }
-        }
-      }
-    },
     "Owned" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -5318,6 +5318,29 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Громадський транспорт, таксі"
+          }
+        }
+      }
+    },
+    "Over limit" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Over limit"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Перелимит"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Понад ліміт"
           }
         }
       }
@@ -7020,29 +7043,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Дочекайтеся збереження попередньої операції."
-          }
-        }
-      }
-    },
-    "Where should the deposit go?" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Where should the deposit go?"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Куда внести деньги?"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Куди внести гроші?"
           }
         }
       }

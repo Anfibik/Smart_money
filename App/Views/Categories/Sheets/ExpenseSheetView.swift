@@ -5,6 +5,7 @@ struct ExpenseSheetView<ManagementDestination: View>: View {
     let currencyCode: String
     let currentCardAmount: Double
     let historyEntries: [AppBudgetHistoryEntry]
+    var financeAccounts: [FinanceAccountState] = []
     let managementDestination: ManagementDestination
     @Binding var expenseInput: String
     let onPay: (Double) async throws -> Void
@@ -112,7 +113,8 @@ struct ExpenseSheetView<ManagementDestination: View>: View {
     }
 
     private var historyRows: [CardHistoryRow] {
-        CardHistoryService().rows(from: historyEntries, cardID: target.subcategoryID)
+        CardHistoryService().rows(from: historyEntries, cardID: target.subcategoryID,
+                                  financeAccounts: financeAccounts)
     }
 
     private func hideCard() {

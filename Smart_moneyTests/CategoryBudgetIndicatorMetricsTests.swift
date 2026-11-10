@@ -3,6 +3,29 @@ import XCTest
 
 @MainActor
 final class CategoryHeaderPresentationTests: XCTestCase {
+    func testNegativeCategoryBalanceUsesOverLimitTitleOnlyBelowZero() throws {
+        for amount in [-100.0, -0.01, 0, 0.01, 100] {
+            var state = makeTestBudgetState()
+            state.essentials.availableAmount = amount
+            state.wants.availableAmount = amount
+            let categories = AppBudgetPresentationAdapter.distribution(from: state).categoryAllocations
+            for type: ExpenseCategoryType in [.essentials, .wants] {
+                let category = try XCTUnwrap(categories.first { $0.type == type })
+                let header = CategoryHeaderView(
+                    category: category, currencyCode: state.currencyCode,
+                    isExpanded: false, isInteractive: true, onTap: {}
+                )
+                XCTAssertEqual(header.remainingTitle, AppLocalization.text(amount < 0 ? "Over limit" : "Remaining"))
+            }
+        }
+    }
+
+    func testOverLimitTitleIsLocalizedInAllSupportedLanguages() {
+        XCTAssertEqual(AppLocalization.text("Over limit", language: .russian), "Перелимит")
+        XCTAssertEqual(AppLocalization.text("Over limit", language: .ukrainian), "Понад ліміт")
+        XCTAssertEqual(AppLocalization.text("Over limit", language: .english), "Over limit")
+    }
+
     func testSummaryRevealKeepsItsClipBoundaryWithinContentDuringSpringAnimation() {
         for height in [0.0, 36, 64] {
             for progress in [-0.1, 0, 0.25, 0.5, 0.75, 1, 1.1] {

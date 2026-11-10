@@ -250,7 +250,8 @@ final class AppBudgetViewModelTests: XCTestCase {
             amount: original.essentials.availableAmount + 1, for: period
         )
 
-        XCTAssertEqual(viewModel.state?.essentials.availableAmount, -1)
+        XCTAssertEqual(viewModel.state?.essentials.availableAmount, 0)
+        XCTAssertEqual(viewModel.state?.essentials.periodCoverageAmount, 1)
         XCTAssertEqual(viewModel.state?.domesticRemainingAmount,
                        original.domesticRemainingAmount - expense.amount)
         XCTAssertEqual(viewModel.distribution.categoryAllocations

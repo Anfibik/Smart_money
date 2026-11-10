@@ -150,6 +150,7 @@ struct CoreBudgetEngine {
         case .wants:
             updatedState.wants = category
         }
+        try ExpenseOverrunCoverageService().cover(category: categoryKind, in: &updatedState)
         state = updatedState
 
         return ExpenseRegistrationResult(
@@ -181,6 +182,8 @@ struct CoreBudgetEngine {
         state.periodIncomeAmount = 0
         state.essentials.periodOpeningAmount = state.essentials.availableAmount
         state.wants.periodOpeningAmount = state.wants.availableAmount
+        state.essentials.periodCoverageAmount = 0
+        state.wants.periodCoverageAmount = 0
         state.essentials.periodIncomeAmount = 0
         state.wants.periodIncomeAmount = 0
         resetCardExpenses(in: &state.essentials)

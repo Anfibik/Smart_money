@@ -8,6 +8,9 @@ struct SubcategoryCardView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @ScaledMetric(relativeTo: .caption) private var minimumHeight = CategoryCardLayout.minimumHeight
     @ScaledMetric(relativeTo: .caption) private var iconSize: CGFloat = 24
+    @ScaledMetric(relativeTo: .caption) private var titleSize: CGFloat = 12
+
+    private var layout: CategoryCardLayout { CategoryCardLayout(for: dynamicTypeSize) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -20,33 +23,33 @@ struct SubcategoryCardView: View {
                         .minimumScaleFactor(0.7)
                 }
             }
-                .font(.caption.weight(.semibold))
+                .font(.system(size: titleSize * layout.scale, weight: .semibold))
                 .foregroundStyle(titleColor)
                 .multilineTextAlignment(.center)
                 .allowsTightening(true)
                 .frame(maxWidth: .infinity, alignment: .center)
-                .padding(.top, 6)
+                .padding(.top, 6 * layout.scale)
 
-            Spacer(minLength: 4)
+            Spacer(minLength: 4 * layout.scale)
 
             Image(systemName: subcategory.iconName)
-                .font(.system(size: iconSize, weight: .medium))
+                .font(.system(size: iconSize * layout.scale, weight: .medium))
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .center)
 
-            Spacer(minLength: 4)
+            Spacer(minLength: 4 * layout.scale)
 
             compactAmount
-                .padding(.bottom, 5)
+                .padding(.bottom, 5 * layout.scale)
         }
-        .padding(.horizontal, 6)
-        .frame(maxWidth: .infinity, minHeight: minimumHeight, alignment: .topLeading)
+        .padding(.horizontal, 6 * layout.scale)
+        .frame(maxWidth: .infinity, minHeight: minimumHeight * layout.scale, alignment: .topLeading)
         .background(AppTheme.cardBackground)
-        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .clipShape(RoundedRectangle(cornerRadius: layout.cornerRadius))
         .overlay {
             if isCompletedGoal {
-                RoundedRectangle(cornerRadius: 10)
-                    .stroke(Color.green, lineWidth: 2)
+                RoundedRectangle(cornerRadius: layout.cornerRadius)
+                    .stroke(Color.green, lineWidth: 2 * layout.scale)
             }
         }
         .contentShape(Rectangle())
@@ -56,7 +59,7 @@ struct SubcategoryCardView: View {
 
     private var compactAmount: some View {
         Text(currencyString(compactAmountValue))
-            .font(.system(size: 12, weight: .medium))
+            .font(.system(size: 12 * layout.scale, weight: .medium))
             .foregroundStyle(amountColor)
             .monospacedDigit()
             .lineLimit(1)
@@ -97,11 +100,15 @@ struct SubcategoryCardView: View {
     }
 }
 
-enum CategoryCardLayout {
+struct CategoryCardLayout {
     static let minimumHeight: CGFloat = 110
 
-    static func columnCount(for size: DynamicTypeSize) -> Int {
-        if size.isAccessibilitySize { return 1 }
-        return size >= .xxLarge ? 2 : 3
+    let columnCount: Int
+    var scale: CGFloat { columnCount == 4 ? 0.75 : 1 }
+    var spacing: CGFloat { 8 * scale }
+    var cornerRadius: CGFloat { 10 * scale }
+
+    init(for size: DynamicTypeSize) {
+        columnCount = size.isAccessibilitySize ? 1 : (size >= .xxLarge ? 2 : 4)
     }
 }

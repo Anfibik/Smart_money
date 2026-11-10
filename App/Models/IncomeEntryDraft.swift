@@ -1,21 +1,16 @@
 struct IncomeEntryDraft: Equatable {
     var amountInput = ""
     private(set) var isVisible = false
-    var pendingAmount: Double?
+    var canSubmit: Bool { submissionAmount != nil }
 
-    var canSubmit: Bool {
+    var submissionAmount: Double? {
+        guard isVisible else { return nil }
         let value = CurrencyInputFormatter.value(from: amountInput, allowsNegative: false)
-        return BudgetInputLimit.isValid(value) && value > 0
+        return BudgetInputLimit.isValid(value) && value > 0 ? value : nil
     }
 
     mutating func show() {
         isVisible = true
-    }
-
-    mutating func prepareSubmission() -> Bool {
-        guard isVisible, canSubmit else { return false }
-        pendingAmount = CurrencyInputFormatter.value(from: amountInput, allowsNegative: false)
-        return true
     }
 
     mutating func cancel() {

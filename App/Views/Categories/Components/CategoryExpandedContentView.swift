@@ -20,20 +20,24 @@ struct CategoryExpandedContentView: View {
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @ScaledMetric(relativeTo: .caption) private var minimumCardHeight = CategoryCardLayout.minimumHeight
+    @ScaledMetric(relativeTo: .title2) private var addIconSize: CGFloat = 22
+
+    private var layout: CategoryCardLayout { CategoryCardLayout(for: dynamicTypeSize) }
 
     private var gridColumns: [GridItem] {
-        Array(repeating: GridItem(.flexible(), spacing: 8), count: CategoryCardLayout.columnCount(for: dynamicTypeSize))
+        Array(repeating: GridItem(.flexible(), spacing: layout.spacing), count: layout.columnCount)
     }
 
     var body: some View {
-        LazyVGrid(columns: gridColumns, spacing: 8) {
+        LazyVGrid(columns: gridColumns, spacing: layout.spacing) {
             ForEach(visibleCards) { subcategory in
                 card(subcategory)
                 .opacity(reorder.cardID == subcategory.id ? 0.15 : 1)
                 .overlay {
                     if reorder.cardID == subcategory.id {
-                        RoundedRectangle(cornerRadius: 10)
-                            .strokeBorder(AppTheme.accent, style: StrokeStyle(lineWidth: 1.5, dash: [5, 3]))
+                        RoundedRectangle(cornerRadius: layout.cornerRadius)
+                            .strokeBorder(AppTheme.accent, style: StrokeStyle(
+                                lineWidth: 1.5 * layout.scale, dash: [5 * layout.scale, 3 * layout.scale]))
                     }
                 }
                 .background {
@@ -60,13 +64,13 @@ struct CategoryExpandedContentView: View {
             if showsAddSubcategoryButton {
                 Button(action: onAddTap) {
                     ZStack {
-                        RoundedRectangle(cornerRadius: 10)
+                        RoundedRectangle(cornerRadius: layout.cornerRadius)
                             .fill(canAddSubcategory ? AppTheme.cardBackground : AppTheme.disabledCardBackground)
                         Image(systemName: "plus")
-                            .font(.title2.weight(.semibold))
+                            .font(.system(size: addIconSize * layout.scale, weight: .semibold))
                             .foregroundStyle(canAddSubcategory ? AppTheme.accent : .secondary)
                     }
-                    .frame(maxWidth: .infinity, minHeight: minimumCardHeight)
+                    .frame(maxWidth: .infinity, minHeight: minimumCardHeight * layout.scale)
                 }
                 .buttonStyle(.plain)
                 .disabled(!canAddSubcategory || reorder.isActive)
