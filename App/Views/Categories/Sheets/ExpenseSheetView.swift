@@ -1,239 +1,264 @@
 import SwiftUI
 
 struct ExpenseSheetView: View {
+    @ObservedObject var model: AppBudgetViewModel
     let target: ExpenseTarget
     let currencyCode: String
-    let bankAvailableAmount: Double
-    let coverageRequirement: CategoryCoverageRequirement?
-    let fundingPreview: ExpenseFundingPreview?
     @Binding var expenseInput: String
-    @Binding var fundingStrategy: ExpenseFundingStrategy
-    let onPay: (Double, ExpenseFundingStrategy) -> Void
-    let onAutoForcedPay: (Double, ExpenseFundingStrategy) -> Void
-    let onManualForcedPay: (Double, [UUID: Double], ExpenseFundingStrategy) -> Void
     let onCancel: () -> Void
 
-    @FocusState private var isExpenseFieldFocused: Bool
-    @State private var isCoverageChoicePresented = false
-    @State private var isManualCoveragePresented = false
+    @State private var isSubmitting = false
+    @State private var showsSchedules = false
+    @State private var showsNewSchedule = false
+    @State private var editingSchedule: ScheduledExpense?
+    @State private var editedInput = ""
+    @State private var showsIcons = false
+    @State private var showsRename = false
+    @State private var confirmsHide = false
+    @State private var confirmsDelete = false
+    @State private var name = ""
+
+    private var category: SharedCategoryBudgetState? {
+        target.category == .essentials ? model.state?.essentials : model.state?.wants
+    }
+
+    private var card: ExpenseCardState? {
+        category?.cards.first { $0.id == target.id }
+    }
+
+    private var currentCardAmount: Double { category?.remainingAmount ?? 0 }
+
+    private var scheduleCount: Int {
+        model.schedules(for: target.id).filter { !$0.isPaused }.count
+    }
+
+    private var keypadInput: Binding<String> {
+        editingSchedule == nil ? $expenseInput : $editedInput
+    }
 
     private var enteredAmount: Double {
-        let normalized = expenseInput.replacingOccurrences(of: ",", with: ".")
-        return max(0, Double(normalized) ?? 0)
+        CurrencyInputFormatter.value(from: keypadInput.wrappedValue, allowsNegative: false)
     }
 
-    private var availableFromSubcategory: Double {
-        target.currentAmount
-    }
-
-    private var canPay: Bool {
-        guard enteredAmount > 0 else { return false }
-
-        return fundingPreview?.canPay ?? false
+    var canPay: Bool {
+        !isSubmitting && BudgetInputLimit.isValid(enteredAmount) && enteredAmount > 0
     }
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    Text(target.subcategoryName)
-                        .font(.title3.bold())
+            VStack(spacing: 0) {
+                Text(currency(currentCardAmount))
+                    .font(.title.monospacedDigit().weight(.semibold))
+                    .foregroundStyle(
+                        currentCardAmount < -0.005
+                            ? AppTheme.negative
+                            : AppTheme.primaryText
+                    )
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 14)
+                    .accessibilityLabel(AppLocalization.text("Category budget"))
+                    .accessibilityValue(currency(currentCardAmount))
 
-                    Text("Доступно в подкатегории: \(currency(availableFromSubcategory))")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-
-                    Text("Доступно в свободном капитале: \(currency(bankAvailableAmount))")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-
-                    HStack(spacing: 12) {
-                        TextField("Введите сумму", text: $expenseInput)
-                            .keyboardType(.decimalPad)
-                            .textFieldStyle(.roundedBorder)
-                            .focused($isExpenseFieldFocused)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-
-                        Button("Оплатить") {
-                            submitPayment()
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(!canPay)
-                        .frame(maxWidth: .infinity)
-                    }
-
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Порядок списания")
-                            .font(.subheadline.weight(.semibold))
-
-                        Picker("Порядок списания", selection: $fundingStrategy) {
-                            ForEach(ExpenseFundingStrategy.allCases) { strategy in
-                                Text(strategy.title).tag(strategy)
-                            }
-                        }
-                        .pickerStyle(.segmented)
-
-                        Text(fundingStrategy.explanation)
+                if let editingSchedule {
+                    Label(AppLocalization.text("Change scheduled amount"), systemImage: "calendar")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(AppTheme.accent)
+                    if let date = editingSchedule.nextDate() {
+                        Text(date, format: .dateTime.day().month(.wide).year().hour().minute())
                             .font(.caption)
-                            .foregroundStyle(.secondary)
                     }
-
-                    if enteredAmount > 0, let fundingPreview {
-                        fundingBreakdown(fundingPreview)
+                } else if scheduleCount > 0 {
+                    Button { showsSchedules = true } label: {
+                        Label(AppLocalization.format("Scheduled expenses: %@", String(scheduleCount)), systemImage: "calendar")
+                            .font(.subheadline.weight(.medium))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .background(AppTheme.accent.opacity(0.12), in: Capsule())
                     }
-
                 }
-                .padding()
+
+                CardMonthlyHistoryView(rows: historyRows)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
+                    .padding(.bottom, 8)
+                    .frame(maxHeight: .infinity)
+
+                amountCard
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 8)
+
+                customKeyboard
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 12)
+                    .background(AppTheme.appBackground)
             }
-            .scrollDismissesKeyboard(.interactively)
-            .navigationTitle("Оплата")
+            .background(AppTheme.appBackground.ignoresSafeArea())
+            .disabled(isSubmitting)
+            .interactiveDismissDisabled(isSubmitting)
+            .navigationTitle(card?.localizedName() ?? "")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Назад", action: onCancel)
+                    Button(action: onCancel) {
+                        Image(systemName: "chevron.left")
+                            .frame(width: 44, height: 44)
+                            .accessibilityLabel(AppLocalization.text("Back"))
+                    }
                 }
-                ToolbarItemGroup(placement: .keyboard) {
-                    Spacer()
-                    Button("Готово") {
-                        isExpenseFieldFocused = false
+                ToolbarItem(placement: .confirmationAction) {
+                    if let card, editingSchedule == nil, !ExpenseCardAction.options(for: card).isEmpty {
+                        CardManagementActionsView(card: card, select: select)
+                            .disabled(isSubmitting)
                     }
                 }
             }
-            .onAppear {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
-                    isExpenseFieldFocused = true
+            .sheet(isPresented: $showsSchedules) {
+                ScheduledExpensesView(model: model, cardID: target.id, currencyCode: currencyCode) { item in
+                    editedInput = CurrencyInputFormatter.string(item.amount)
+                    editingSchedule = item
                 }
+                .budgetOperationStatus(model)
             }
-            .confirmationDialog("Покрытие внутри категории", isPresented: $isCoverageChoicePresented, titleVisibility: .visible) {
-                Button("Авто") {
-                    onAutoForcedPay(enteredAmount, fundingStrategy)
+            .sheet(isPresented: $showsNewSchedule) {
+                NavigationStack {
+                    ScheduleEditor(model: model, cardID: target.id, currencyCode: currencyCode, amount: enteredAmount) {
+                        expenseInput = ""
+                    }
                 }
-
-                Button("Ручной выбор") {
-                    isManualCoveragePresented = true
+                .budgetOperationStatus(model)
+            }
+            .sheet(isPresented: $showsIcons) {
+                SubcategoryIconPickerSheetView(selectedIconName: Binding(
+                    get: { card?.iconName ?? SubcategoryIconCatalog.fallbackSymbol },
+                    set: { icon in
+                        if let card { updateCard(name: card.name, icon: icon) }
+                    }
+                ), isPresented: $showsIcons)
+                .presentationDetents([.medium, .large])
+            }
+            .alert(AppLocalization.text("Rename"), isPresented: $showsRename) {
+                TextField(AppLocalization.text("Name"), text: $name)
+                Button(AppLocalization.text("Cancel"), role: .cancel) {}
+                Button(AppLocalization.text("Save")) {
+                    if let card { updateCard(name: name, icon: card.iconName) }
                 }
-
-                Button("Отмена", role: .cancel) {}
+                .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            .confirmationDialog(AppLocalization.text("Pause scheduled expenses?"),
+                                isPresented: $confirmsHide, titleVisibility: .visible) {
+                Button(AppLocalization.text("Pause until restored")) { hideCard(pause: true) }
+                Button(AppLocalization.text("Keep charging")) { hideCard(pause: false) }
+                Button(AppLocalization.text("Cancel"), role: .cancel) {}
             } message: {
-                if let coverageRequirement {
-                    Text("Нужно дополнительно покрыть \(currency(coverageRequirement.shortageAmount)) за счет других карточек категории.")
-                }
+                Text(AppLocalization.text("Payments missed while paused will be skipped."))
             }
-            .sheet(isPresented: $isManualCoveragePresented) {
-                if let coverageRequirement {
-                    ForcedCoverageSheetView(
-                        title: "Ручное покрытие",
-                        subtitle: "Выберите, с каких карточек категории снять деньги для оплаты \(target.subcategoryName).",
-                        currencyCode: currencyCode,
-                        requirement: coverageRequirement,
-                        onConfirm: { allocations in
-                            onManualForcedPay(enteredAmount, allocations, fundingStrategy)
-                            isManualCoveragePresented = false
-                        },
-                        onCancel: {
-                            isManualCoveragePresented = false
-                        }
-                    )
+            .confirmationDialog(AppLocalization.text("Delete card?"),
+                                isPresented: $confirmsDelete, titleVisibility: .visible) {
+                Button(AppLocalization.text("Delete"), role: .destructive) {
+                    save(closesCard: true) {
+                        try model.removeExpenseCard(category: target.category, id: target.id)
+                    }
                 }
+                Button(AppLocalization.text("Cancel"), role: .cancel) {}
+            } message: {
+                if scheduleCount > 0 { Text(AppLocalization.text("Scheduled expenses for this card will be cancelled.")) }
             }
         }
     }
 
-    private func fundingBreakdown(_ preview: ExpenseFundingPreview) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Как будет списана сумма")
-                .font(.subheadline.weight(.semibold))
-
-            ForEach(preview.immediateLines) { line in
-                fundingLine(line)
-            }
-
-            if !preview.confirmationLines.isEmpty {
-                Divider()
-
-                Text(preview.canPay
-                     ? "Потребуется подтверждение: часть суммы будет взята из защищенных остатков других карточек. При выборе «Авто»:"
-                     : "Будут использованы все доступные остатки других карточек:")
-                    .font(.caption)
-                    .foregroundStyle(preview.canPay ? .orange : .red)
-
-                ForEach(preview.confirmationLines) { line in
-                    fundingLine(line)
-                }
-            }
-
-            if preview.uncoveredAmount > 0.0001 {
-                Text("Не хватает \(currency(preview.uncoveredAmount)). Операция недоступна.")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.red)
-            }
+    private func select(_ action: ExpenseCardAction) {
+        switch action {
+        case .hide:
+            if scheduleCount > 0 { confirmsHide = true } else { hideCard(pause: false) }
+        case .icon: showsIcons = true
+        case .rename:
+            name = card?.name ?? ""
+            showsRename = true
+        case .delete: confirmsDelete = true
         }
-        .padding(12)
-        .background(AppTheme.panelBackground)
-        .clipShape(RoundedRectangle(cornerRadius: 12))
+    }
+
+    private var amountCard: some View {
+        AmountEntryCardView(amountInput: keypadInput, currencyCode: currencyCode)
+    }
+
+    var customKeyboard: AmountKeypadView {
+        if let editingSchedule {
+            return AmountKeypadView(
+                amountInput: keypadInput, canSubmit: canPay,
+                submitTitle: AppLocalization.text("Save"), disabledSubmitTitle: AppLocalization.text("Save"),
+                onSubmit: { saveAmount(for: editingSchedule) },
+                secondaryTitle: AppLocalization.text("Cancel"), canPerformSecondary: true,
+                onSecondary: { self.editingSchedule = nil }, secondaryColor: AppTheme.cardBackground
+            )
+        }
+        return AmountKeypadView(
+            amountInput: keypadInput,
+            canSubmit: canPay,
+            submitTitle: AppLocalization.text("Pay"),
+            disabledSubmitTitle: AppLocalization.text("Payment unavailable"),
+            onSubmit: submitPayment,
+            secondaryTitle: AppLocalization.text("Schedule expense"),
+            canPerformSecondary: canPay,
+            onSecondary: { if canPay { showsNewSchedule = true } },
+            secondaryColor: AppTheme.accent.opacity(0.18),
+            secondaryForegroundColor: AppTheme.accent
+        )
+    }
+
+    private func saveAmount(for schedule: ScheduledExpense) {
+        guard canPay, let date = schedule.nextDate() else { return }
+        let updated = ScheduledExpense(cardID: target.id, amount: enteredAmount, date: date,
+                                       hour: schedule.hour, frequency: schedule.frequency, replacing: schedule)
+        save(closesCard: false, onSuccess: { editingSchedule = nil }) {
+            try model.saveSchedule(updated, replacing: schedule)
+        }
+    }
+
+    private var historyRows: [CardHistoryRow] {
+        CardHistoryService().rows(from: model.historyEntries, cardID: target.id,
+                                  financeAccounts: model.state?.finance.accounts ?? [])
+    }
+
+    private func hideCard(pause: Bool) {
+        save(closesCard: true) {
+            try model.setExpenseCardVisibility(false, cardID: target.id, in: target.category, pauseSchedules: pause)
+        }
+    }
+
+    private func updateCard(name: String, icon: String) {
+        save(closesCard: false) {
+            try model.updateExpenseCard(category: target.category, id: target.id, name: name, icon: icon)
+        }
     }
 
     private func submitPayment() {
         guard canPay else { return }
-        if let coverageRequirement, coverageRequirement.canCover {
-            isCoverageChoicePresented = true
-        } else {
-            onPay(enteredAmount, fundingStrategy)
+        let amount = enteredAmount
+        save(closesCard: true) {
+            let now = Date()
+            try model.registerExpense(category: target.category, cardID: target.id, amount: amount,
+                                      for: BudgetPeriod(date: now), createdAt: now)
         }
     }
 
-    private func fundingLine(_ line: ExpenseFundingLine) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: line.iconName)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(fundingColor(for: line.kind))
-                .frame(width: 24, height: 24)
-                .background(fundingColor(for: line.kind).opacity(0.12))
-                .clipShape(Circle())
-
-            VStack(alignment: .leading, spacing: 1) {
-                Text(line.title)
-                    .font(.caption.weight(.medium))
-
-                Text(fundingDescription(for: line.kind))
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
-
-            Spacer(minLength: 8)
-
-            Text(currency(line.amount))
-                .font(.caption.monospacedDigit().weight(.semibold))
-        }
-    }
-
-    private func fundingDescription(for kind: ExpenseFundingKind) -> String {
-        switch kind {
-        case .selectedCard:
-            return "Выбранная карточка"
-        case .automaticCategoryCard:
-            return "Автоматически из свободного остатка"
-        case .freeCapital:
-            return "Автоматически"
-        case .confirmedCategoryCard:
-            return "После подтверждения"
-        }
-    }
-
-    private func fundingColor(for kind: ExpenseFundingKind) -> Color {
-        switch kind {
-        case .selectedCard:
-            return .accentColor
-        case .automaticCategoryCard:
-            return .blue
-        case .freeCapital:
-            return .green
-        case .confirmedCategoryCard:
-            return .orange
+    private func save(closesCard: Bool, onSuccess: @escaping () -> Void = {}, action: @escaping () throws -> Void) {
+        guard !isSubmitting else { return }
+        isSubmitting = true
+        Task {
+            defer { isSubmitting = false }
+            do {
+                try await model.performSavedAction(action)
+                onSuccess()
+                if closesCard { onCancel() }
+            } catch { model.showOperationError(error) }
         }
     }
 
     private func currency(_ value: Double) -> String {
         AppCurrencyFormatter.string(value, currencyCode: currencyCode)
     }
+
 }

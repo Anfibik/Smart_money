@@ -1,24 +1,37 @@
 import Foundation
 
+struct BudgetCategoryIncomeAllocation: Codable, Hashable {
+    let categoryType: ExpenseCategoryType
+    let amount: Double
+
+    init(categoryType: ExpenseCategoryType, amount: Double) {
+        self.categoryType = categoryType
+        self.amount = max(0, (amount * 100).rounded() / 100)
+    }
+}
+
 enum BudgetHistoryEventType: String, Codable, CaseIterable, Hashable {
     case income
     case expense
-    case transferToFreeCapital
-    case transferFromFreeCapital
     case categoryReallocation
+    case manualCardDeposit
+    case currencyConversion
+    case currencyWithdrawal
 
     var title: String {
         switch self {
         case .income:
-            return "Доход"
+            return AppLocalization.text("Income")
         case .expense:
-            return "Расход"
-        case .transferToFreeCapital:
-            return "Перевод в Свободный капитал"
-        case .transferFromFreeCapital:
-            return "Пополнение из Свободного капитала"
+            return AppLocalization.text("Expense")
         case .categoryReallocation:
-            return "Внутренний перевод"
+            return AppLocalization.text("Internal transfer")
+        case .manualCardDeposit:
+            return AppLocalization.text("Manual deposit")
+        case .currencyConversion:
+            return AppLocalization.text("Currency sale")
+        case .currencyWithdrawal:
+            return AppLocalization.text("Currency withdrawal")
         }
     }
 
@@ -28,12 +41,14 @@ enum BudgetHistoryEventType: String, Codable, CaseIterable, Hashable {
             return "plus.circle.fill"
         case .expense:
             return "minus.circle.fill"
-        case .transferToFreeCapital:
-            return "arrow.up.right.circle.fill"
-        case .transferFromFreeCapital:
-            return "arrow.down.left.circle.fill"
         case .categoryReallocation:
             return "arrow.left.arrow.right.circle.fill"
+        case .manualCardDeposit:
+            return "plus.circle.fill"
+        case .currencyConversion:
+            return "arrow.triangle.2.circlepath"
+        case .currencyWithdrawal:
+            return "arrow.down.circle.fill"
         }
     }
 
@@ -41,14 +56,14 @@ enum BudgetHistoryEventType: String, Codable, CaseIterable, Hashable {
         switch self {
         case .income, .expense:
             return true
-        case .transferToFreeCapital, .transferFromFreeCapital, .categoryReallocation:
+        case .categoryReallocation, .manualCardDeposit, .currencyConversion, .currencyWithdrawal:
             return false
         }
     }
 
     var isTransfer: Bool {
         switch self {
-        case .transferToFreeCapital, .transferFromFreeCapital, .categoryReallocation:
+        case .categoryReallocation, .manualCardDeposit, .currencyConversion, .currencyWithdrawal:
             return true
         case .income, .expense:
             return false
@@ -68,24 +83,12 @@ struct BudgetHistoryEvent: Identifiable, Codable, Hashable {
     let subcategoryNameSnapshot: String?
     let iconNameSnapshot: String?
     let counterpartyNameSnapshot: String?
+    let incomeCategoryAllocations: [BudgetCategoryIncomeAllocation]
     let affectsStatistics: Bool
-    let undoDelta: BudgetOperationDelta?
-
-    private enum CodingKeys: String, CodingKey {
-        case id
-        case createdAt
-        case type
-        case amount
-        case currencyCode
-        case categoryType
-        case categoryTitleSnapshot
-        case subcategoryID
-        case subcategoryNameSnapshot
-        case iconNameSnapshot
-        case counterpartyNameSnapshot
-        case affectsStatistics
-        case undoDelta
-    }
+    let hasInternalMovements: Bool
+    /// Informational currency entries stay in the journal, but not in reports.
+    /// Optional keeps previously encoded presentation events readable.
+    let isInformational: Bool?
 
     init(
         id: UUID = UUID(),
@@ -99,8 +102,10 @@ struct BudgetHistoryEvent: Identifiable, Codable, Hashable {
         subcategoryNameSnapshot: String? = nil,
         iconNameSnapshot: String? = nil,
         counterpartyNameSnapshot: String? = nil,
+        incomeCategoryAllocations: [BudgetCategoryIncomeAllocation] = [],
         affectsStatistics: Bool? = nil,
-        undoDelta: BudgetOperationDelta? = nil
+        hasInternalMovements: Bool = false,
+        isInformational: Bool = false
     ) {
         self.id = id
         self.createdAt = createdAt
@@ -113,36 +118,17 @@ struct BudgetHistoryEvent: Identifiable, Codable, Hashable {
         self.subcategoryNameSnapshot = subcategoryNameSnapshot
         self.iconNameSnapshot = iconNameSnapshot
         self.counterpartyNameSnapshot = counterpartyNameSnapshot
+        self.incomeCategoryAllocations = incomeCategoryAllocations
         self.affectsStatistics = affectsStatistics ?? type.affectsStatisticsByDefault
-        self.undoDelta = undoDelta
-    }
-
-    init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        id = try container.decode(UUID.self, forKey: .id)
-        createdAt = try container.decode(Date.self, forKey: .createdAt)
-        type = try container.decode(BudgetHistoryEventType.self, forKey: .type)
-        amount = max(0, try container.decode(Double.self, forKey: .amount))
-        currencyCode = try container.decode(String.self, forKey: .currencyCode)
-        categoryType = try container.decodeIfPresent(ExpenseCategoryType.self, forKey: .categoryType)
-        categoryTitleSnapshot = try container.decodeIfPresent(String.self, forKey: .categoryTitleSnapshot)
-        subcategoryID = try container.decodeIfPresent(UUID.self, forKey: .subcategoryID)
-        subcategoryNameSnapshot = try container.decodeIfPresent(String.self, forKey: .subcategoryNameSnapshot)
-        iconNameSnapshot = try container.decodeIfPresent(String.self, forKey: .iconNameSnapshot)
-        counterpartyNameSnapshot = try container.decodeIfPresent(String.self, forKey: .counterpartyNameSnapshot)
-        affectsStatistics = try container.decodeIfPresent(Bool.self, forKey: .affectsStatistics) ?? type.affectsStatisticsByDefault
-        undoDelta = try container.decodeIfPresent(BudgetOperationDelta.self, forKey: .undoDelta)
-    }
-
-    var canUndo: Bool {
-        undoDelta != nil
+        self.hasInternalMovements = hasInternalMovements
+        self.isInformational = isInformational ? true : nil
     }
 
     var displayTitle: String {
         switch type {
         case .expense:
             return subcategoryNameSnapshot ?? type.title
-        case .income, .transferToFreeCapital, .transferFromFreeCapital, .categoryReallocation:
+        case .income, .categoryReallocation, .manualCardDeposit, .currencyConversion, .currencyWithdrawal:
             return type.title
         }
     }
@@ -150,11 +136,16 @@ struct BudgetHistoryEvent: Identifiable, Codable, Hashable {
     var displaySubtitle: String? {
         switch type {
         case .expense:
-            return categoryTitleSnapshot
+            return hasInternalMovements ? counterpartyNameSnapshot ?? categoryTitleSnapshot : categoryTitleSnapshot
         case .income:
             return nil
-        case .transferToFreeCapital, .transferFromFreeCapital:
+        case .manualCardDeposit, .currencyWithdrawal:
             return subcategoryNameSnapshot
+        case .currencyConversion:
+            if let card = subcategoryNameSnapshot, let result = counterpartyNameSnapshot {
+                return "\(card) • \(result)"
+            }
+            return subcategoryNameSnapshot ?? counterpartyNameSnapshot
         case .categoryReallocation:
             if let from = subcategoryNameSnapshot, let to = counterpartyNameSnapshot {
                 return "\(from) -> \(to)"
@@ -171,74 +162,18 @@ struct BudgetHistoryEvent: Identifiable, Codable, Hashable {
     }
 }
 
-struct BudgetOperationDelta: Codable, Hashable {
-    let incomeDelta: Double
-    let bankBalanceDelta: Double
-    let allocatedBySubcategoryIDDelta: [String: Double]
-    let spentBySubcategoryIDDelta: [String: Double]
-    let monthlyIncomeBySubcategoryIDDelta: [String: Double]
-    let monthlyIncomeDistributionBySubcategoryIDDelta: [String: Double]
-    let monthlyOtherIncomingBySubcategoryIDDelta: [String: Double]
-    let monthlyOtherOutgoingBySubcategoryIDDelta: [String: Double]
-    let categoryTargetBaselineByIDDelta: [String: Double]
+/// Journal operations are atomic: internal funding is part of the same entry.
+struct BudgetHistoryPresentationEntry: Identifiable, Hashable {
+    let event: BudgetHistoryEvent
 
-    init(
-        incomeDelta: Double = 0,
-        bankBalanceDelta: Double = 0,
-        allocatedBySubcategoryIDDelta: [String: Double] = [:],
-        spentBySubcategoryIDDelta: [String: Double] = [:],
-        monthlyIncomeBySubcategoryIDDelta: [String: Double] = [:],
-        monthlyIncomeDistributionBySubcategoryIDDelta: [String: Double] = [:],
-        monthlyOtherIncomingBySubcategoryIDDelta: [String: Double] = [:],
-        monthlyOtherOutgoingBySubcategoryIDDelta: [String: Double] = [:],
-        categoryTargetBaselineByIDDelta: [String: Double] = [:]
-    ) {
-        self.incomeDelta = incomeDelta
-        self.bankBalanceDelta = bankBalanceDelta
-        self.allocatedBySubcategoryIDDelta = allocatedBySubcategoryIDDelta
-        self.spentBySubcategoryIDDelta = spentBySubcategoryIDDelta
-        self.monthlyIncomeBySubcategoryIDDelta = monthlyIncomeBySubcategoryIDDelta
-        self.monthlyIncomeDistributionBySubcategoryIDDelta = monthlyIncomeDistributionBySubcategoryIDDelta
-        self.monthlyOtherIncomingBySubcategoryIDDelta = monthlyOtherIncomingBySubcategoryIDDelta
-        self.monthlyOtherOutgoingBySubcategoryIDDelta = monthlyOtherOutgoingBySubcategoryIDDelta
-        self.categoryTargetBaselineByIDDelta = categoryTargetBaselineByIDDelta
-    }
+    var id: UUID { event.id }
+    var hasInternalMovements: Bool { event.hasInternalMovements }
+}
 
-    private enum CodingKeys: String, CodingKey {
-        case incomeDelta
-        case bankBalanceDelta
-        case allocatedBySubcategoryIDDelta
-        case spentBySubcategoryIDDelta
-        case monthlyIncomeBySubcategoryIDDelta
-        case monthlyIncomeDistributionBySubcategoryIDDelta
-        case monthlyOtherIncomingBySubcategoryIDDelta
-        case monthlyOtherOutgoingBySubcategoryIDDelta
-        case categoryTargetBaselineByIDDelta
-    }
-
-    init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        incomeDelta = try container.decodeIfPresent(Double.self, forKey: .incomeDelta) ?? 0
-        bankBalanceDelta = try container.decodeIfPresent(Double.self, forKey: .bankBalanceDelta) ?? 0
-        allocatedBySubcategoryIDDelta = try container.decodeIfPresent([String: Double].self, forKey: .allocatedBySubcategoryIDDelta) ?? [:]
-        spentBySubcategoryIDDelta = try container.decodeIfPresent([String: Double].self, forKey: .spentBySubcategoryIDDelta) ?? [:]
-        monthlyIncomeBySubcategoryIDDelta = try container.decodeIfPresent([String: Double].self, forKey: .monthlyIncomeBySubcategoryIDDelta) ?? [:]
-        monthlyIncomeDistributionBySubcategoryIDDelta = try container.decodeIfPresent([String: Double].self, forKey: .monthlyIncomeDistributionBySubcategoryIDDelta) ?? [:]
-        monthlyOtherIncomingBySubcategoryIDDelta = try container.decodeIfPresent([String: Double].self, forKey: .monthlyOtherIncomingBySubcategoryIDDelta) ?? [:]
-        monthlyOtherOutgoingBySubcategoryIDDelta = try container.decodeIfPresent([String: Double].self, forKey: .monthlyOtherOutgoingBySubcategoryIDDelta) ?? [:]
-        categoryTargetBaselineByIDDelta = try container.decodeIfPresent([String: Double].self, forKey: .categoryTargetBaselineByIDDelta) ?? [:]
-    }
-
-    var isEmpty: Bool {
-        abs(incomeDelta) <= 0.0001
-            && abs(bankBalanceDelta) <= 0.0001
-            && allocatedBySubcategoryIDDelta.isEmpty
-            && spentBySubcategoryIDDelta.isEmpty
-            && monthlyIncomeBySubcategoryIDDelta.isEmpty
-            && monthlyIncomeDistributionBySubcategoryIDDelta.isEmpty
-            && monthlyOtherIncomingBySubcategoryIDDelta.isEmpty
-            && monthlyOtherOutgoingBySubcategoryIDDelta.isEmpty
-            && categoryTargetBaselineByIDDelta.isEmpty
+enum BudgetHistoryPresentation {
+    static func entries(from events: [BudgetHistoryEvent]) -> [BudgetHistoryPresentationEntry] {
+        events.sorted { $0.createdAt > $1.createdAt }
+            .map { BudgetHistoryPresentationEntry(event: $0) }
     }
 }
 
@@ -252,11 +187,11 @@ enum HistoryPeriodMode: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .month:
-            return "Месяц"
+            return AppLocalization.text("Month")
         case .year:
-            return "Год"
+            return AppLocalization.text("Year")
         case .allTime:
-            return "Все время"
+            return AppLocalization.text("All time")
         }
     }
 }
@@ -265,20 +200,17 @@ enum HistoryEntryFilter: String, CaseIterable, Identifiable {
     case all
     case income
     case expense
-    case transfers
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .all:
-            return "Все"
+            return AppLocalization.text("All")
         case .income:
-            return "Доходы"
+            return AppLocalization.text("Income transactions")
         case .expense:
-            return "Расходы"
-        case .transfers:
-            return "Переводы"
+            return AppLocalization.text("Expenses")
         }
     }
 
@@ -290,8 +222,6 @@ enum HistoryEntryFilter: String, CaseIterable, Identifiable {
             return event.type == .income
         case .expense:
             return event.type == .expense
-        case .transfers:
-            return event.type.isTransfer
         }
     }
 }
@@ -308,15 +238,12 @@ struct HistoryMonthOption: Identifiable, Hashable {
         calendar.date(from: DateComponents(year: year, month: month, day: 1))
     }
 
-    func title(locale: Locale = .current, calendar: Calendar = .current) -> String {
+    func title(locale: Locale = AppLocale.dates, calendar: Calendar = .current) -> String {
         guard let date = startDate(calendar: calendar) else {
             return "\(month).\(year)"
         }
 
-        let formatter = DateFormatter()
-        formatter.locale = locale
-        formatter.calendar = calendar
-        formatter.dateFormat = "LLLL yyyy"
-        return formatter.string(from: date).capitalized
+        return AppDateFormatter.string(date, style: .monthAndYear, locale: locale, calendar: calendar)
+            .capitalized(with: locale)
     }
 }

@@ -12,6 +12,9 @@ struct Smart_moneyApp: App {
     var body: some Scene {
         WindowGroup {
             ContentView()
+                .environment(\.locale, AppLocale.dates)
+                .preferredColorScheme(.dark)
+                .tint(AppTheme.accent)
         }
     }
 }

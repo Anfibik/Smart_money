@@ -1,5 +1,13 @@
 import Foundation
 
+enum StartOnboardingStep: Int, Hashable {
+    case finances = 1
+    case strategy
+    case goals
+
+    static let steps: [StartOnboardingStep] = [.finances, .strategy, .goals]
+}
+
 enum SetupHousingType: String, Codable, CaseIterable, Hashable, Identifiable {
     case rented
     case owned
@@ -9,18 +17,18 @@ enum SetupHousingType: String, Codable, CaseIterable, Hashable, Identifiable {
     var title: String {
         switch self {
         case .rented:
-            return "Арендное"
+            return AppLocalization.text("Rented")
         case .owned:
-            return "Своё"
+            return AppLocalization.text("Owned")
         }
     }
 
     var costTitle: String {
         switch self {
         case .rented:
-            return "Аренда + налоги"
+            return AppLocalization.text("Rent + taxes")
         case .owned:
-            return "Налоги / обслуживание"
+            return AppLocalization.text("Taxes + maintenance")
         }
     }
 }
@@ -35,22 +43,22 @@ enum StartStrategyType: String, Codable, CaseIterable, Hashable, Identifiable {
     var title: String {
         switch self {
         case .stability:
-            return "Стабильность"
+            return AppLocalization.text("Stability")
         case .balance:
-            return "Баланс"
+            return AppLocalization.text("Balance")
         case .capitalGrowth:
-            return "Рост Капитала"
+            return AppLocalization.text("Capital growth")
         }
     }
 
     var summary: String {
         switch self {
         case .stability:
-            return "Упор на основные потребности и уверенность в завтрашнем дне."
+            return AppLocalization.text("Focus on basic needs and peace of mind for the future.")
         case .balance:
-            return "Сбалансированная стратегия для большей свободы в своих желаниях"
+            return AppLocalization.text("A balanced strategy with more room for the things you want")
         case .capitalGrowth:
-            return "Стратегия для инвестиций, открытия бизнеса или накоплений под крупные покупки"
+            return AppLocalization.text("Investments, savings, an emergency fund, and major goals.")
         }
     }
 
@@ -76,172 +84,178 @@ enum StartStrategyType: String, Codable, CaseIterable, Hashable, Identifiable {
             ]
         }
     }
-}
 
-struct StartCustomCardInput: Codable, Hashable, Identifiable {
-    let id: UUID
-    let categoryType: ExpenseCategoryType
-    let name: String
-    let iconName: String
-    let minLimit: Double
-    let percentage: Double?
-
-    init(
-        id: UUID = UUID(),
-        categoryType: ExpenseCategoryType,
-        name: String,
-        iconName: String,
-        minLimit: Double,
-        percentage: Double? = nil
-    ) {
-        self.id = id
-        self.categoryType = categoryType
-        self.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        self.iconName = SubcategoryIconCatalog.normalized(iconName)
-        self.minLimit = max(0, minLimit)
-        if let percentage, percentage > 0 {
-            self.percentage = percentage
-        } else {
-            self.percentage = nil
+    static func matching(
+        categoryPercentages: [ExpenseCategoryType: Double],
+        accuracy: Double = 0.01
+    ) -> StartStrategyType? {
+        allCases.first { strategy in
+            ExpenseCategoryType.allCases.allSatisfy { categoryType in
+                abs(
+                    categoryPercentages[categoryType, default: 0]
+                        - strategy.categoryPercentages[categoryType, default: 0]
+                ) <= accuracy
+            }
         }
     }
 }
 
-struct StartOnboardingDraft: Hashable {
-    var monthlyIncome: Double = 0
-    var capital: Double = 0
-    var housingType: SetupHousingType = .rented
-    var housingCost: Double = 0
-    var hasCar: Bool = false
-    var dependentsCount: Int = 0
-    var elderlyDependentsCount: Int = 0
-    var childrenCount: Int = 0
-    var petsCount: Int = 0
-    var hasCredit: Bool = false
-    var creditMonthlyPayment: Double = 0
-    var strategy: StartStrategyType = .stability
-    var customCards: [StartCustomCardInput] = []
-    var selectedRecommendationKeys: [SystemSubcategoryKey] = []
-
-    func resolvedInput() -> StartOnboardingInput {
-        StartOnboardingInput(
-            monthlyIncome: monthlyIncome,
-            capital: capital,
-            housingType: housingType,
-            housingCost: housingCost,
-            hasCar: hasCar,
-            dependentsCount: dependentsCount,
-            elderlyDependentsCount: elderlyDependentsCount,
-            childrenCount: childrenCount,
-            petsCount: petsCount,
-            hasCredit: hasCredit,
-            creditMonthlyPayment: creditMonthlyPayment,
-            strategy: strategy,
-            customCards: customCards,
-            selectedRecommendationKeys: selectedRecommendationKeys
-        )
-    }
-}
-
 struct StartOnboardingInput: Codable, Hashable {
+    static var defaultRecommendationKeys: [SystemSubcategoryKey] {
+        SystemCardCatalog.standard.recommendedDefinitions
+            .map(\.systemKey)
+            .filter { $0 != .goal }
+    }
+
+    let baseCurrency: BaseCurrencyType
     let monthlyIncome: Double
     let capital: Double
     let housingType: SetupHousingType
     let housingCost: Double
     let hasCar: Bool
-    let dependentsCount: Int
-    let elderlyDependentsCount: Int
+    let hasPartner: Bool
     let childrenCount: Int
     let petsCount: Int
-    let hasCredit: Bool
-    let creditMonthlyPayment: Double
     let strategy: StartStrategyType
-    let customCards: [StartCustomCardInput]
     let selectedRecommendationKeys: [SystemSubcategoryKey]
+    let goalTargetAmount: Double
+    let goals: [StartGoalInput]
+    let foreignCurrency: ForeignCurrencyType
+    let foreignCurrencyAmount: Double
+    let foreignExchangeRate: Double?
 
     init(
+        baseCurrency: BaseCurrencyType = .uah,
         monthlyIncome: Double,
         capital: Double,
         housingType: SetupHousingType,
         housingCost: Double,
         hasCar: Bool,
-        dependentsCount: Int,
-        elderlyDependentsCount: Int,
+        hasPartner: Bool = false,
         childrenCount: Int,
         petsCount: Int,
-        hasCredit: Bool,
-        creditMonthlyPayment: Double,
         strategy: StartStrategyType,
-        customCards: [StartCustomCardInput],
-        selectedRecommendationKeys: [SystemSubcategoryKey] = []
+        selectedRecommendationKeys: [SystemSubcategoryKey] = StartOnboardingInput.defaultRecommendationKeys,
+        goalTargetAmount: Double = 0,
+        goals: [StartGoalInput] = [],
+        foreignCurrency: ForeignCurrencyType = .usd,
+        foreignCurrencyAmount: Double = 0,
+        foreignExchangeRate: Double? = nil
     ) {
-        self.monthlyIncome = max(0, monthlyIncome)
+        self.baseCurrency = baseCurrency
+        self.monthlyIncome = monthlyIncome.isFinite ? max(0, monthlyIncome) : monthlyIncome
         self.capital = capital
         self.housingType = housingType
         self.housingCost = max(0, housingCost)
         self.hasCar = hasCar
-        self.dependentsCount = max(0, dependentsCount)
-        self.elderlyDependentsCount = max(0, elderlyDependentsCount)
+        self.hasPartner = hasPartner
         self.childrenCount = max(0, childrenCount)
         self.petsCount = max(0, petsCount)
-        self.hasCredit = hasCredit
-        self.creditMonthlyPayment = hasCredit ? max(0, creditMonthlyPayment) : 0
         self.strategy = strategy
-        self.customCards = Self.normalizedCustomCards(customCards)
-        self.selectedRecommendationKeys = Array(Set(selectedRecommendationKeys)).sorted { $0.rawValue < $1.rawValue }
-    }
-
-    var adultDependentsCount: Int {
-        dependentsCount + elderlyDependentsCount
-    }
-
-    var adultsIncludingUserCount: Int {
-        1 + adultDependentsCount
-    }
-
-    var totalPeopleCount: Int {
-        adultsIncludingUserCount + childrenCount
+        let normalizedGoalTargetAmount = max(0, goalTargetAmount)
+        let normalizedGoals = goals.compactMap { goal -> StartGoalInput? in
+            let name = goal.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !name.isEmpty, goal.targetAmount.isFinite, goal.targetAmount > 0 else { return nil }
+            return StartGoalInput(id: goal.id, name: name, targetAmount: goal.targetAmount)
+        }
+        if normalizedGoals.isEmpty,
+           selectedRecommendationKeys.contains(.goal),
+           normalizedGoalTargetAmount > 0 {
+            self.goals = [StartGoalInput(
+                id: UUID(uuidString: "00000000-0000-0000-0000-000000000104")!,
+                name: AppLocalization.text("Goal"),
+                targetAmount: normalizedGoalTargetAmount
+            )]
+        } else {
+            self.goals = normalizedGoals
+        }
+        self.goalTargetAmount = self.goals.first?.targetAmount ?? 0
+        self.foreignCurrency = foreignCurrency.rawValue == baseCurrency.rawValue && foreignCurrencyAmount == 0
+            ? ForeignCurrencyType.available(excluding: baseCurrency.rawValue)[0] : foreignCurrency
+        self.foreignCurrencyAmount = max(0, foreignCurrencyAmount)
+        self.foreignExchangeRate = foreignExchangeRate
+        var normalizedRecommendations = Set(selectedRecommendationKeys)
+        if self.foreignCurrencyAmount > 0 {
+            normalizedRecommendations.insert(.currency)
+        }
+        self.selectedRecommendationKeys = Array(normalizedRecommendations)
+            .filter { $0 != .goal }
+            .sorted { $0.rawValue < $1.rawValue }
     }
 
     var positiveCapital: Double {
         max(0, capital)
     }
 
-    private static func normalizedCustomCards(_ source: [StartCustomCardInput]) -> [StartCustomCardInput] {
-        var result: [StartCustomCardInput] = []
+    var hasValidAmounts: Bool {
+        foreignCurrency.rawValue != baseCurrency.rawValue
+            && (foreignExchangeRate.map(ForeignHolding.validRate) ?? (foreignCurrencyAmount == 0))
+            && [monthlyIncome, housingCost, foreignCurrencyAmount].allSatisfy { BudgetInputLimit.isValid($0) }
+            && BudgetInputLimit.isValid(capital, allowsNegative: true)
+            && goals.allSatisfy { BudgetInputLimit.isValid($0.targetAmount) && $0.targetAmount > 0 }
+    }
 
-        for item in source {
-            let normalized = StartCustomCardInput(
-                id: item.id,
-                categoryType: item.categoryType,
-                name: item.name,
-                iconName: item.iconName,
-                minLimit: item.minLimit,
-                percentage: item.percentage
-            )
-            guard !normalized.name.isEmpty, normalized.minLimit > 0 else { continue }
-            result.append(normalized)
-        }
+    func roundedForInitialFormation() -> StartOnboardingInput {
+        StartOnboardingInput(
+            baseCurrency: baseCurrency,
+            monthlyIncome: Self.roundToWholeHryvnia(monthlyIncome),
+            capital: Self.roundToWholeHryvnia(capital),
+            housingType: housingType,
+            housingCost: Self.roundToWholeHryvnia(housingCost),
+            hasCar: hasCar,
+            hasPartner: hasPartner,
+            childrenCount: childrenCount,
+            petsCount: petsCount,
+            strategy: strategy,
+            selectedRecommendationKeys: selectedRecommendationKeys,
+            goalTargetAmount: Self.roundToWholeHryvnia(goalTargetAmount),
+            goals: goals.map {
+                StartGoalInput(
+                    id: $0.id,
+                    name: $0.name,
+                    targetAmount: Self.roundToWholeHryvnia($0.targetAmount)
+                )
+            },
+            foreignCurrency: foreignCurrency,
+            foreignCurrencyAmount: Self.roundToWholeHryvnia(foreignCurrencyAmount),
+            foreignExchangeRate: foreignExchangeRate
+        )
+    }
 
-        return result
+    private static func roundToWholeHryvnia(_ value: Double) -> Double {
+        value.rounded()
+    }
+}
+
+struct StartGoalInput: Codable, Hashable, Identifiable {
+    let id: UUID
+    let name: String
+    let targetAmount: Double
+
+    init(id: UUID = UUID(), name: String, targetAmount: Double) {
+        self.id = id
+        self.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.targetAmount = max(0, targetAmount)
     }
 }
 
 struct StartSystemCardDescriptor: Identifiable, Hashable {
+    let accountID: UUID?
     let categoryType: ExpenseCategoryType
     let systemKey: SystemSubcategoryKey
     let name: String
     let iconName: String
     let note: String?
-    let basePercentage: Double
-    let minLimit: Double
-    let maxLimit: Double?
-    let priority: SubcategoryPriorityLevel
+    let financeConfiguration: FinanceCardConfiguration?
+    let moneyBehavior: CardMoneyBehavior
+    let balanceCurrencyCode: String?
     let isRecommended: Bool
     let isActive: Bool
+    let isVisible: Bool
+    var familyRole: FamilyCardRole? = nil
 
     var id: String {
-        "\(categoryType.rawValue)::\(systemKey.rawValue)"
+        "\(categoryType.rawValue)::\(systemKey.rawValue)::\(accountID?.uuidString ?? "template")"
     }
 }
 
@@ -257,17 +271,21 @@ struct StartOnboardingConfiguration: Codable, Hashable {
     let input: StartOnboardingInput
     let settings: BudgetSettings
     let categoryBudgets: [StartCategoryBudget]
-    let mandatoryLivingMonthly: Double
-    let monthlyMinimumExcludingEmergency: Double
     let emergencyTarget: Double
-    let capitalAppliedToMinimums: Double
-    let remainingFreeCapital: Double
-    let freeCapitalCoverageMonths: Double?
-    let totalDeficit: Double
+
+    var initialDistributionAmount: Double {
+        min(input.monthlyIncome, input.positiveCapital)
+    }
+
+    var initialDistributionShortfall: Double {
+        max(0, input.monthlyIncome - initialDistributionAmount)
+    }
+
 }
 
 struct StartOnboardingPreview: Hashable {
     let configuration: StartOnboardingConfiguration
     let distribution: BudgetDistribution
-    let warnings: [String]
+    var isFinalized: Bool = false
+    var validationMessage: String? = nil
 }

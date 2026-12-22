@@ -49,19 +49,73 @@ final class HistoryAndStatisticsViewModel: ObservableObject {
     private let locale: Locale
     private var allEvents: [BudgetHistoryEvent] = []
     private var currentPeriodEvents: [BudgetHistoryEvent] = []
+    private var currentBudgetPeriod: BudgetPeriod?
+    private var timeline: DashboardMonthTimeline?
+    private var currentCategoryFunding: [SharedExpenseCategoryKind: Double] = [:]
     private var isAdjustingSelection = false
     private var cancellables = Set<AnyCancellable>()
 
+    var balanceSummary: DashboardMonthSummary? {
+        switch periodMode {
+        case .month:
+            guard let selectedMonth else { return nil }
+            return timeline?.summary(for: BudgetPeriod(year: selectedMonth.year, month: selectedMonth.month))
+        case .year:
+            return timeline?.summaries.last { $0.period.year == selectedYear }
+        case .allTime:
+            return timeline?.currentSummary
+        }
+    }
+
+    var allocatedFunds: [SharedExpenseCategoryKind: Double] {
+        guard periodMode == .month, let period = currentBudgetPeriod,
+              selectedMonth?.year == period.year, selectedMonth?.month == period.month else { return [:] }
+        return currentCategoryFunding
+    }
+
+    var monthsInSelectedYear: [HistoryMonthOption] {
+        availableMonths.filter { $0.year == selectedMonth?.year }
+            .sorted { $0.month < $1.month }
+    }
+
+    func selectCalendarYear(_ year: Int) {
+        let months = availableMonths.filter { $0.year == year }
+        let preferredMonth = selectedMonth?.month ?? 1
+        guard let nearest = months.min(by: {
+            abs($0.month - preferredMonth) < abs($1.month - preferredMonth)
+        }) else { return }
+        isAdjustingSelection = true
+        selectedMonth = nearest
+        selectedYear = year
+        isAdjustingSelection = false
+        refreshOutputs()
+    }
+
+    func selectCalendarMonth(_ month: HistoryMonthOption) {
+        guard availableMonths.contains(month), month != selectedMonth else { return }
+        if periodMode == .year {
+            guard month.year == selectedYear else { return }
+            selectedMonth = month
+            return
+        }
+        isAdjustingSelection = true
+        selectedMonth = month
+        selectedYear = month.year
+        periodMode = .month
+        isAdjustingSelection = false
+        refreshOutputs()
+    }
+
     init(
-        budgetViewModel: BudgetViewModel,
+        appBudgetViewModel: AppBudgetViewModel,
         statisticsService: BudgetStatisticsService? = nil,
         calendar: Calendar = .current,
-        locale: Locale = .current
+        locale: Locale = AppLocale.dates
     ) {
         self.statisticsService = statisticsService ?? BudgetStatisticsService(calendar: calendar)
         self.calendar = calendar
         self.locale = locale
-        self.currencyCode = budgetViewModel.settings.currencyCode
+        self.currencyCode = appBudgetViewModel.state?.currencyCode ?? "UAH"
 
         let currentComponents = calendar.dateComponents([.year, .month], from: Date())
         self.selectedMonth = HistoryMonthOption(
@@ -70,27 +124,26 @@ final class HistoryAndStatisticsViewModel: ObservableObject {
         )
         self.selectedYear = currentComponents.year
 
-        bind(to: budgetViewModel)
-        handleHistoryUpdate(
-            events: budgetViewModel.historyEvents,
-            currencyCode: budgetViewModel.settings.currencyCode
-        )
+        bind(to: appBudgetViewModel)
     }
 
-    private func bind(to budgetViewModel: BudgetViewModel) {
-        budgetViewModel.$historyEvents
-            .combineLatest(budgetViewModel.$settings.map(\.currencyCode))
-            .sink { [weak self] events, currencyCode in
-                self?.handleHistoryUpdate(events: events, currencyCode: currencyCode)
+    private func bind(to budgetViewModel: AppBudgetViewModel) {
+        budgetViewModel.$state
+            .sink { [weak self] state in
+                self?.handleHistoryUpdate(state: state)
             }
             .store(in: &cancellables)
     }
 
-    private func handleHistoryUpdate(events: [BudgetHistoryEvent], currencyCode: String) {
-        self.currencyCode = currencyCode
-        allEvents = events.sorted { $0.createdAt > $1.createdAt }
-        availableMonths = statisticsService.availableMonths(from: allEvents)
-        availableYears = statisticsService.availableYears(from: allEvents)
+    private func handleHistoryUpdate(state: AppBudgetState?) {
+        currentBudgetPeriod = state?.period
+        timeline = state.map(DashboardMonthTimeline.init)
+        currentCategoryFunding = state?.periodCategoryBudgetAmounts ?? [:]
+        self.currencyCode = state?.currencyCode ?? "UAH"
+        let events = AppBudgetPresentationAdapter.historyEvents(from: state)
+        allEvents = events.filter { $0.isInformational != true }.sorted { $0.createdAt > $1.createdAt }
+        availableMonths = statisticsService.availableMonths(from: allEvents, state: state)
+        availableYears = Array(Set(availableMonths.map(\.year))).sorted(by: >)
         normalizeSelection()
         refreshOutputs()
     }
@@ -150,12 +203,7 @@ final class HistoryAndStatisticsViewModel: ObservableObject {
     }
 
     private func daySectionTitle(for date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = locale
-        formatter.calendar = calendar
-        formatter.doesRelativeDateFormatting = true
-        formatter.dateStyle = .long
-        formatter.timeStyle = .none
-        return formatter.string(from: date).capitalized
+        AppDateFormatter.string(date, style: .day, locale: locale, calendar: calendar)
+            .capitalized(with: locale)
     }
 }

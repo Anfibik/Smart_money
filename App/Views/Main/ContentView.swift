@@ -1,17 +1,26 @@
 import SwiftUI
 
 struct ContentView: View {
-    @StateObject private var budgetViewModel = BudgetViewModel()
-    @State private var incomeInput: String = ""
-    @State private var isIncomeInputVisible = false
+    @Environment(\.openURL) private var openURL
+    @Environment(\.scenePhase) private var scenePhase
+    @StateObject private var budgetViewModel: AppBudgetViewModel
+    @AppStorage(CategoryDisplayMode.storageKey) private var categoryDisplayMode: CategoryDisplayMode = .standard
+    private let installMetadataService = AppInstallMetadataService()
+    @State private var incomeDraft = IncomeEntryDraft()
     @State private var isShowingInitialSetup = false
     @State private var didBootstrapInitialSetup = false
     @State private var isShowingResetSetupAlert = false
     @State private var isSideMenuOpen = false
     @State private var isShowingHistory = false
     @State private var isShowingHistoryAndStatistics = false
-    @AppStorage("has_completed_start_onboarding_v2") private var hasCompletedStartOnboarding = false
-    @FocusState private var isIncomeFieldFocused: Bool
+    @State private var expandedCategoryIDs: Set<UUID> = []
+    @State private var didInitializeCategoryExpansion = false
+    @State private var isDashboardSummaryExpanded = false
+    @State private var selectedDashboardPeriod: BudgetPeriod?
+
+    init() {
+        _budgetViewModel = StateObject(wrappedValue: AppBudgetViewModel())
+    }
 
     var body: some View {
         NavigationStack {
@@ -20,130 +29,30 @@ struct ContentView: View {
                     AppTheme.appBackground
                         .ignoresSafeArea()
 
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 16) {
-                            incomeTopBar
+                    VStack(spacing: 0) {
+                        incomeTopBar
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 16)
+                            .background(AppTheme.appBackground)
 
-                            CategoryAccordionView(
-                                distribution: budgetViewModel.distribution,
-                                currencyCode: budgetViewModel.settings.currencyCode,
-                                lastIncomeAmount: budgetViewModel.lastIncomeAmount,
-                                bankAvailableAmount: budgetViewModel.bankAvailableAmount,
-                                onPayExpense: { categoryType, subcategoryID, amount, fundingStrategy in
-                                    budgetViewModel.addExpense(
-                                        categoryType: categoryType,
-                                        subcategoryID: subcategoryID,
-                                        amount: amount,
-                                        fundingStrategy: fundingStrategy
-                                    )
-                                },
-                                expenseCoverageRequirement: { categoryType, subcategoryID, amount in
-                                    budgetViewModel.expenseCoverageRequirement(
-                                        categoryType: categoryType,
-                                        subcategoryID: subcategoryID,
-                                        amount: amount
-                                    )
-                                },
-                                expenseFundingPreview: { categoryType, subcategoryID, amount, fundingStrategy in
-                                    budgetViewModel.expenseFundingPreview(
-                                        categoryType: categoryType,
-                                        subcategoryID: subcategoryID,
-                                        amount: amount,
-                                        fundingStrategy: fundingStrategy
-                                    )
-                                },
-                                onPayExpenseWithAutomaticForcedCoverage: { categoryType, subcategoryID, amount, fundingStrategy in
-                                    budgetViewModel.addExpenseWithAutomaticForcedCoverage(
-                                        categoryType: categoryType,
-                                        subcategoryID: subcategoryID,
-                                        amount: amount,
-                                        fundingStrategy: fundingStrategy
-                                    )
-                                },
-                                onPayExpenseWithManualForcedCoverage: { categoryType, subcategoryID, amount, allocations, fundingStrategy in
-                                    budgetViewModel.addExpenseWithManualForcedCoverage(
-                                        categoryType: categoryType,
-                                        subcategoryID: subcategoryID,
-                                        amount: amount,
-                                        allocations: allocations,
-                                        fundingStrategy: fundingStrategy
-                                    )
-                                },
-                                onAddSubcategory: { categoryType, name, iconName, percentage, minAmount, maxAmount, priority in
-                                    budgetViewModel.addCustomSubcategory(
-                                        categoryType: categoryType,
-                                        name: name,
-                                        iconName: iconName,
-                                        percentage: percentage,
-                                        minLimit: minAmount,
-                                        maxLimit: maxAmount,
-                                        priority: priority
-                                    )
-                                },
-                                newSubcategoryCoverageRequirement: { categoryType, minAmount in
-                                    budgetViewModel.newSubcategoryCoverageRequirement(
-                                        categoryType: categoryType,
-                                        minLimit: minAmount
-                                    )
-                                },
-                                onAddSubcategoryWithAutomaticForcedCoverage: { categoryType, name, iconName, percentage, minAmount, maxAmount, priority in
-                                    budgetViewModel.addCustomSubcategoryWithAutomaticForcedCoverage(
-                                        categoryType: categoryType,
-                                        name: name,
-                                        iconName: iconName,
-                                        percentage: percentage,
-                                        minLimit: minAmount,
-                                        maxLimit: maxAmount,
-                                        priority: priority
-                                    )
-                                },
-                                onAddSubcategoryWithManualForcedCoverage: { categoryType, name, iconName, percentage, minAmount, maxAmount, priority, allocations in
-                                    budgetViewModel.addCustomSubcategoryWithManualForcedCoverage(
-                                        categoryType: categoryType,
-                                        name: name,
-                                        iconName: iconName,
-                                        percentage: percentage,
-                                        minLimit: minAmount,
-                                        maxLimit: maxAmount,
-                                        priority: priority,
-                                        allocations: allocations
-                                    )
-                                },
-                                onUpdateSubcategory: { categoryType, subcategoryID, name, iconName, percentage, minAmount, maxAmount, priority in
-                                    budgetViewModel.updateSubcategory(
-                                        categoryType: categoryType,
-                                        subcategoryID: subcategoryID,
-                                        name: name,
-                                        iconName: iconName,
-                                        percentage: percentage,
-                                        minLimit: minAmount,
-                                        maxLimit: maxAmount,
-                                        priority: priority
-                                    )
-                                },
-                                onDeleteSubcategory: { categoryType, subcategoryID in
-                                    budgetViewModel.deleteSubcategory(
-                                        categoryType: categoryType,
-                                        subcategoryID: subcategoryID
-                                    )
-                                },
-                                onWithdrawFunds: { categoryType, subcategoryID, amount in
-                                    budgetViewModel.transferFromSubcategoryToBank(
-                                        categoryType: categoryType,
-                                        subcategoryID: subcategoryID,
-                                        amount: amount
-                                    )
-                                },
-                                onDepositFunds: { categoryType, subcategoryID, amount in
-                                    budgetViewModel.transferFromBankToSubcategory(
-                                        categoryType: categoryType,
-                                        subcategoryID: subcategoryID,
-                                        amount: amount
-                                    )
+                        ScrollView {
+                            Group {
+                                if let archive = selectedArchive {
+                                    ArchivedMonthView(snapshot: archive, history: budgetViewModel.state?.history ?? [],
+                                                      expandedCategoryIDs: $expandedCategoryIDs)
+                                        .id(archive.period)
+                                } else {
+                                    CategoryAccordionView(financeViewModel: budgetViewModel,
+                                        distribution: budgetViewModel.distribution,
+                                        currencyCode: budgetViewModel.settings.currencyCode,
+                                        expandedCategoryIDs: $expandedCategoryIDs)
                                 }
-                            )
+                            }
+                            .environment(\.categoryDisplayMode, categoryDisplayMode)
+                            .padding(.horizontal, 16)
+                            .padding(.top, 4)
+                            .padding(.bottom, 16)
                         }
-                        .padding()
                     }
                     .disabled(isSideMenuOpen)
 
@@ -159,6 +68,7 @@ struct ContentView: View {
 
                     SideMenuDrawerView(
                         items: sideMenuItems,
+                        displayMode: $categoryDisplayMode,
                         onSelectItem: handleSideMenuSelection,
                         onReset: {
                             closeSideMenu()
@@ -169,16 +79,37 @@ struct ContentView: View {
                     .frame(maxHeight: .infinity)
                     .offset(x: isSideMenuOpen ? 0 : (geometry.size.width * 0.50) + 24)
                     .shadow(radius: isSideMenuOpen ? 8 : 0)
-                }
-                .animation(.easeInOut(duration: 0.22), value: isSideMenuOpen)
-            }
-            .toolbar {
-                ToolbarItemGroup(placement: .keyboard) {
-                    Spacer()
-                    Button("Готово") {
-                        isIncomeFieldFocused = false
+
+                    if budgetViewModel.storageRecoveryReport.hasUnrecoverableData {
+                        Color.black.opacity(0.72)
+                            .ignoresSafeArea()
+
+                        StorageRecoveryFailureView(
+                            report: budgetViewModel.storageRecoveryReport,
+                            isResetPending: budgetViewModel.loadStatus == .resetIncomplete,
+                            onDiscardDamagedData: resolveUnrecoverableStorage
+                        )
+                        .padding(24)
+                        .frame(
+                            maxWidth: .infinity,
+                            maxHeight: .infinity,
+                            alignment: .center
+                        )
+                    } else if budgetViewModel.storageRecoveryReport.hasRecoveredData {
+                        StorageRecoveryNoticeView(
+                            message: budgetViewModel.storageRecoveryReport.recoveryNoticeMessage,
+                            onDismiss: budgetViewModel.acknowledgeStorageRecovery
+                        )
+                        .padding(.horizontal, 16)
+                        .padding(.top, 8)
+                        .frame(
+                            maxWidth: .infinity,
+                            maxHeight: .infinity,
+                            alignment: .top
+                        )
                     }
                 }
+                .animation(.easeInOut(duration: 0.22), value: isSideMenuOpen)
             }
             .navigationDestination(isPresented: $isShowingHistoryAndStatistics) {
                 HistoryAndStatisticsView(budgetViewModel: budgetViewModel)
@@ -187,66 +118,143 @@ struct ContentView: View {
                 BudgetHistoryView(budgetViewModel: budgetViewModel)
             }
         }
-        .fullScreenCover(isPresented: $isShowingInitialSetup) {
-            StartOnboardingFlowView { configuration in
-                budgetViewModel.applyStartOnboardingConfiguration(configuration)
-                hasCompletedStartOnboarding = true
-                isShowingInitialSetup = false
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if incomeDraft.isVisible && selectedArchive == nil {
+                IncomeEntryPanelView(
+                    draft: $incomeDraft,
+                    currencyCode: budgetViewModel.settings.currencyCode,
+                    onSubmit: submitIncome,
+                    onCancel: collapseIncomeInput
+                )
+                .padding(.horizontal, 16)
+                .padding(.top, 10)
+                .padding(.bottom, 12)
+                .background(AppTheme.appBackground)
+                .disabled(isSideMenuOpen)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
             }
+        }
+        .animation(.easeInOut(duration: 0.24), value: incomeDraft.isVisible)
+        .sheet(item: Binding(get: { budgetViewModel.accountRequiringRate }, set: { _ in })) { account in
+            let base = budgetViewModel.state?.currencyCode ?? "UAH"
+            let available = ForeignCurrencyType.available(excluding: base)
+            let currency = available.first { $0.rawValue == account.currencyCode } ?? available[0]
+            ExchangeRateEditor(model: budgetViewModel, account: account, currency: currency, required: true)
+        }
+        .fullScreenCover(isPresented: $isShowingInitialSetup) {
+            StartOnboardingFlowView { preview in
+                Task { do {
+                    try await budgetViewModel.performSavedAction {
+                    try budgetViewModel.completeOnboarding(
+                        preview,
+                        for: BudgetPeriod(date: Date())
+                    )
+                    }
+                    didInitializeCategoryExpansion = false
+                    initializeCategoryExpansionIfNeeded()
+                    isShowingInitialSetup = false
+                } catch {
+                    budgetViewModel.showOperationError(error)
+                } }
+            }
+            .budgetOperationStatus(budgetViewModel)
             .interactiveDismissDisabled(true)
         }
+        .budgetOperationStatus(budgetViewModel)
         .onAppear {
+            installMetadataService.registerFirstLaunchIfNeeded()
             bootstrapInitialSetupIfNeeded()
+            initializeCategoryExpansionIfNeeded()
         }
-        .alert("Сброс первичной настройки", isPresented: $isShowingResetSetupAlert) {
-            Button("Отмена", role: .cancel) {}
-            Button("Сбросить", role: .destructive) {
+        .onChange(of: scenePhase) { _, newPhase in
+            if newPhase == .active {
+                advanceReportingMonth()
+            } else {
+                budgetViewModel.flushPendingPersistence()
+            }
+        }
+        .task(id: scenePhase) {
+            guard scenePhase == .active else { return }
+            await budgetViewModel.monitorReportingMonth()
+        }
+        .alert(AppLocalization.text("Reset initial setup"), isPresented: $isShowingResetSetupAlert) {
+            Button(AppLocalization.text("Cancel"), role: .cancel) {}
+            Button(AppLocalization.text("Reset setup"), role: .destructive) {
                 resetInitialSetup()
             }
         } message: {
-            Text("Системные карточки нужно будет настроить заново.")
+            Text(AppLocalization.text("You will need to set up the default cards again."))
         }
+    }
+
+    private var selectedArchive: BudgetMonthlySnapshot? {
+        budgetViewModel.state?.dashboardArchive(for: selectedDashboardPeriod, isExpanded: isDashboardSummaryExpanded)
     }
 
     private var incomeTopBar: some View {
-        HStack(spacing: 8) {
+        let isArchived = selectedArchive != nil
+        let color = isArchived ? AppTheme.accent : AppTheme.positive
+        return HStack(alignment: .top, spacing: 8) {
             Button {
-                handleLeftIncomeButtonTap()
+                if isArchived {
+                    withAnimation(.easeInOut(duration: 0.26)) { selectedDashboardPeriod = nil }
+                } else {
+                    showIncomeInput()
+                }
             } label: {
-                Image(systemName: isIncomeInputVisible ? "xmark.circle.fill" : "plus.circle.fill")
-                    .font(.title2)
-                    .foregroundStyle(.secondary)
+                Image(systemName: isArchived ? "arrow.uturn.forward" : "plus")
+                    .font(.system(size: isArchived ? 22 : 30, weight: .semibold))
+                    .foregroundStyle(color)
+                    .frame(width: 44, height: 44)
+                    .background(AppTheme.appBackground)
+                    .clipShape(Circle())
+                    .overlay {
+                        Circle()
+                            .stroke(color, lineWidth: 2)
+                    }
+                    .frame(width: 56, height: 56)
             }
-            .accessibilityLabel(isIncomeInputVisible ? "Скрыть ввод дохода" : "Показать ввод дохода")
-            if isIncomeInputVisible {
-                TextField("Введите доход", text: $incomeInput)
-                    .keyboardType(.decimalPad)
-                    .textFieldStyle(.roundedBorder)
-                    .focused($isIncomeFieldFocused)
-                    .transition(.move(edge: .trailing).combined(with: .opacity))
+            .buttonStyle(.plain)
+            .accessibilityLabel(isArchived ? AppLocalization.text("Return to current month") : AppLocalization.text("Show income entry"))
+            .accessibilityIdentifier(isArchived ? "dashboard.currentMonth" : "income.show")
+            if let state = budgetViewModel.state {
+                DashboardMonthSummaryView(
+                    timeline: DashboardMonthTimeline(state: state),
+                    currencyCode: state.currencyCode,
+                    isExpanded: $isDashboardSummaryExpanded,
+                    selectedPeriod: $selectedDashboardPeriod
+                )
             } else {
-                Spacer(minLength: 0)
+                Spacer(minLength: 8)
             }
 
             Button {
-                handleRightTopButtonTap()
+                toggleSideMenu()
             } label: {
-                Image(systemName: shouldShowSubmitIncomeAction ? "checkmark.circle.fill" : "line.3.horizontal.circle.fill")
-                    .font(.title2)
-                    .foregroundStyle(shouldShowSubmitIncomeAction ? .green : .secondary)
+                Image(systemName: "line.3.horizontal")
+                    .font(.system(size: 24, weight: .semibold))
+                    .foregroundStyle(AppTheme.accent)
+                    .frame(width: 44, height: 44)
+                    .background(AppTheme.appBackground)
+                    .clipShape(Circle())
+                    .overlay {
+                        Circle()
+                            .stroke(AppTheme.accent, lineWidth: 2)
+                    }
+                    .frame(width: 56, height: 56)
             }
-            .accessibilityLabel(shouldShowSubmitIncomeAction ? "Подтвердить доход" : "Открыть меню")
+            .buttonStyle(.plain)
+            .accessibilityLabel(AppLocalization.text("Open menu"))
         }
-        .animation(.easeInOut(duration: 0.22), value: isIncomeInputVisible)
-        .animation(.easeInOut(duration: 0.18), value: shouldShowSubmitIncomeAction)
+        .animation(.easeInOut(duration: 0.28), value: isDashboardSummaryExpanded)
     }
 
-    private var shouldShowSubmitIncomeAction: Bool {
-        isIncomeInputVisible && hasIncomeDigits
-    }
-
-    private var hasIncomeDigits: Bool {
-        incomeInput.unicodeScalars.contains(where: CharacterSet.decimalDigits.contains)
+    private var defaultExpandedCategoryIDs: Set<UUID> {
+        Set(
+            budgetViewModel.distribution.categoryAllocations
+                .filter { $0.type == .essentials }
+                .map(\.id)
+        )
     }
 
     private var sideMenuOverlayColor: Color {
@@ -257,58 +265,74 @@ struct ContentView: View {
         [
             SideMenuItemDescriptor(
                 id: "history",
-                title: "История",
+                title: AppLocalization.text("History"),
                 systemImage: "clock.arrow.circlepath"
             ),
             SideMenuItemDescriptor(
                 id: "statistics",
-                title: "Статистика",
+                title: AppLocalization.text("Statistics"),
                 systemImage: "chart.bar.xaxis"
+            ),
+            SideMenuItemDescriptor(
+                id: "language",
+                title: AppLocalization.text("App language"),
+                systemImage: "globe"
+            ),
+            SideMenuItemDescriptor(
+                id: "privacy",
+                title: AppLocalization.text("Privacy policy"),
+                systemImage: "hand.raised"
             )
         ]
     }
 
-    private func handleLeftIncomeButtonTap() {
-        if isIncomeInputVisible {
-            collapseIncomeInput()
-            return
-        }
-
+    private func showIncomeInput() {
+        guard !incomeDraft.isVisible else { return }
         closeSideMenu()
         withAnimation(.easeInOut(duration: 0.22)) {
-            isIncomeInputVisible = true
-        }
-
-        DispatchQueue.main.async {
-            isIncomeFieldFocused = true
+            incomeDraft.show()
         }
     }
 
-    private func handleRightTopButtonTap() {
-        if shouldShowSubmitIncomeAction {
-            submitIncome()
-        } else {
-            toggleSideMenu()
-        }
+    private func initializeCategoryExpansionIfNeeded() {
+        guard !didInitializeCategoryExpansion else { return }
+        didInitializeCategoryExpansion = true
+
+        let initialIDs = defaultExpandedCategoryIDs
+        expandedCategoryIDs = initialIDs
     }
 
     private func submitIncome() {
-        let normalized = incomeInput.replacingOccurrences(of: ",", with: ".")
-        let value = Double(normalized) ?? 0
-        budgetViewModel.addIncome(value)
-        collapseIncomeInput()
+        Task {
+            guard selectedArchive == nil, !budgetViewModel.isSaving, let value = incomeDraft.submissionAmount else { return }
+            let now = Date()
+            do {
+                try await budgetViewModel.performSavedAction(now: now) {
+                    try budgetViewModel.addIncome(value, for: BudgetPeriod(date: now), createdAt: now)
+                }
+                collapseIncomeInput()
+            } catch {
+                budgetViewModel.showOperationError(error)
+            }
+        }
+    }
+
+    private func advanceReportingMonth() {
+        guard budgetViewModel.state != nil, !budgetViewModel.isSaving else { return }
+        Task {
+            do {
+                try await budgetViewModel.refreshReportingMonth()
+            } catch { budgetViewModel.showOperationError(error) }
+        }
     }
 
     private func collapseIncomeInput() {
-        isIncomeFieldFocused = false
         withAnimation(.easeInOut(duration: 0.22)) {
-            isIncomeInputVisible = false
-            incomeInput = ""
+            incomeDraft.cancel()
         }
     }
 
     private func toggleSideMenu() {
-        isIncomeFieldFocused = false
         withAnimation(.easeInOut(duration: 0.22)) {
             isSideMenuOpen.toggle()
         }
@@ -323,9 +347,15 @@ struct ContentView: View {
     private func handleSideMenuSelection(_ item: SideMenuItemDescriptor) {
         closeSideMenu()
         if item.id == "history" {
+            collapseIncomeInput()
             isShowingHistory = true
         } else if item.id == "statistics" {
+            collapseIncomeInput()
             isShowingHistoryAndStatistics = true
+        } else if item.id == "language", let url = URL(string: UIApplication.openSettingsURLString) {
+            openURL(url)
+        } else if item.id == "privacy" {
+            openURL(AppPrivacyPolicy.url())
         }
     }
 
@@ -333,16 +363,139 @@ struct ContentView: View {
         guard !didBootstrapInitialSetup else { return }
         didBootstrapInitialSetup = true
 
-        if hasCompletedStartOnboarding {
+        guard !budgetViewModel.storageRecoveryReport.hasUnrecoverableData else {
             return
         }
 
-        isShowingInitialSetup = true
+        if budgetViewModel.needsOnboarding {
+            isShowingInitialSetup = true
+            return
+        }
+
+        advanceReportingMonth()
     }
 
     private func resetInitialSetup() {
-        budgetViewModel.resetToInitialSystemState()
-        hasCompletedStartOnboarding = false
+        guard budgetViewModel.resetToInitialSystemState() else { return }
+        selectedDashboardPeriod = nil
+        isDashboardSummaryExpanded = false
+        collapseIncomeInput()
+        expandedCategoryIDs = []
+        didInitializeCategoryExpansion = false
         isShowingInitialSetup = true
+    }
+
+    private func resolveUnrecoverableStorage() {
+        closeSideMenu()
+        let requiresOnboarding = budgetViewModel.discardUnrecoverableStoredData()
+        guard requiresOnboarding else { return }
+
+        expandedCategoryIDs = []
+        didInitializeCategoryExpansion = false
+        isShowingInitialSetup = true
+    }
+}
+
+private extension StorageRecoveryReport {
+    var recoveryNoticeMessage: String {
+        switch (budgetState, history) {
+        case (.recoveredFromBackup, .recoveredFromBackup):
+            return AppLocalization.text("The budget and history were restored from backups.")
+        case (.recoveredFromBackup, _):
+            return AppLocalization.text("The budget was restored from a backup.")
+        case (_, .recoveredFromBackup):
+            return AppLocalization.text("Transaction history was restored from a backup.")
+        default:
+            return AppLocalization.text("Data was restored from a backup.")
+        }
+    }
+
+    var failureTitle: String {
+        switch (budgetState, history) {
+        case (.unrecoverable, .unrecoverable):
+            return AppLocalization.text("Could not restore data")
+        case (.unrecoverable, _):
+            return AppLocalization.text("Could not read budget")
+        default:
+            return AppLocalization.text("Could not read history")
+        }
+    }
+
+    var failureMessage: String {
+        if budgetState == .unrecoverable {
+            return AppLocalization.text("The budget and its backup are corrupted. The app has not overwritten them with empty data. To continue, delete the saved budget and history, then complete setup again.")
+        }
+
+        return AppLocalization.text("The history and its backup are corrupted. Your budget is safe and will not be reset. You can delete just the corrupted history.")
+    }
+
+    var discardButtonTitle: String {
+        budgetState == .unrecoverable
+            ? AppLocalization.text("Reset and set up again")
+            : AppLocalization.text("Delete corrupted history")
+    }
+}
+
+private struct StorageRecoveryNoticeView: View {
+    let message: String
+    let onDismiss: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "arrow.counterclockwise.circle.fill")
+                .foregroundStyle(AppTheme.info)
+
+            Text(message)
+                .font(.subheadline.weight(.medium))
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+            Button(action: onDismiss) {
+                Image(systemName: "xmark")
+                    .font(.caption.weight(.bold))
+                    .frame(width: 28, height: 28)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(AppLocalization.text("Dismiss message"))
+        }
+        .padding(12)
+        .background(AppTheme.cardBackground)
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .shadow(color: .black.opacity(0.22), radius: 10, y: 4)
+    }
+}
+
+private struct StorageRecoveryFailureView: View {
+    let report: StorageRecoveryReport
+    var isResetPending = false
+    let onDiscardDamagedData: () -> Void
+
+    var body: some View {
+        VStack(spacing: 16) {
+            Image(systemName: "externaldrive.fill.badge.exclamationmark")
+                .font(.system(size: 42))
+                .foregroundStyle(AppTheme.negative)
+
+            Text(isResetPending ? AppLocalization.text("Reset incomplete") : report.failureTitle)
+                .font(.title3.weight(.bold))
+                .multilineTextAlignment(.center)
+
+            Text(isResetPending
+                 ? AppLocalization.text("Could not finish resetting data. Some files may have been deleted. Retry the reset before creating a new budget.")
+                 : report.failureMessage)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+
+            Button(role: .destructive, action: onDiscardDamagedData) {
+                Text(isResetPending ? AppLocalization.text("Retry reset") : report.discardButtonTitle)
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+        }
+        .padding(22)
+        .frame(maxWidth: 420)
+        .background(AppTheme.cardBackground)
+        .clipShape(RoundedRectangle(cornerRadius: 20))
+        .shadow(color: .black.opacity(0.3), radius: 16, y: 6)
     }
 }

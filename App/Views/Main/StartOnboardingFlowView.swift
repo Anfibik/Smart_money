@@ -1,25 +1,36 @@
 import SwiftUI
 
 struct StartOnboardingFlowView: View {
-    let onComplete: (StartOnboardingConfiguration) -> Void
+    let onComplete: (StartOnboardingPreview) -> Void
 
     @State private var currentStep = 1
+    @State private var baseCurrency: BaseCurrencyType = .uah
+    @State private var isBaseCurrencyPickerPresented = false
     @State private var monthlyIncomeInput = ""
     @State private var capitalInput = ""
     @State private var housingType: SetupHousingType = .rented
     @State private var housingCostInput = ""
     @State private var hasCar = false
-    @State private var dependentsCount = 0
-    @State private var elderlyDependentsCount = 0
+    @State private var hasPartner = false
     @State private var childrenCount = 0
     @State private var petsCount = 0
-    @State private var hasCredit = false
-    @State private var creditPaymentInput = ""
     @State private var strategy: StartStrategyType = .stability
-    @State private var expandedCardKeys: Set<String> = []
-    @State private var selectedRecommendationKeys: Set<SystemSubcategoryKey> = []
+    @State private var goals: [StartGoalInput] = []
+    @State private var isGoalEditorPresented = false
+    @State private var hasForeignCurrency = false
+    @State private var foreignCurrency: ForeignCurrencyType = .usd
+    @State private var foreignCurrencyAmountInput = "0"
+    @State private var rateInput = ""
+    @State private var isForeignCurrencyAmountFocused = false
+    @State private var isForeignCurrencyPickerPresented = false
 
     private let builder = StartOnboardingBuilder()
+
+    private var steps: [StartOnboardingStep] { StartOnboardingStep.steps }
+    private var stepCount: Int { steps.count }
+    private var contentStep: StartOnboardingStep {
+        steps[currentStep - 1]
+    }
 
     var body: some View {
         NavigationStack {
@@ -28,67 +39,192 @@ struct StartOnboardingFlowView: View {
                     VStack(alignment: .leading, spacing: 16) {
                         stepHeader
 
-                        switch currentStep {
-                        case 1:
+                        switch contentStep {
+                        case .finances:
                             financesStep
-                        case 2:
-                            familyStep
-                        case 3:
+                        case .strategy:
                             strategyStep
-                        case 4:
-                            customCardsStep
-                        default:
-                            summaryStep
+                        case .goals:
+                            goalsStep
                         }
                     }
                     .padding()
                 }
+                .id(contentStep)
 
                 footer
                     .padding()
                     .background(.thinMaterial)
             }
             .background(AppTheme.appBackground.ignoresSafeArea())
-            .navigationTitle("Стартовая настройка")
+            .navigationTitle(AppLocalization.text("Initial setup"))
             .navigationBarTitleDisplayMode(.inline)
+            .sheet(isPresented: $isGoalEditorPresented) {
+                GoalCreationSheetView(currencyCode: baseCurrency.rawValue) { name, target in
+                    goals.append(StartGoalInput(name: name, targetAmount: target))
+                }
+            }
+            .onChange(of: baseCurrency) { _, code in
+                rateInput = ""
+                if foreignCurrency.rawValue == code.rawValue {
+                    foreignCurrency = ForeignCurrencyType.available(excluding: code.rawValue)[0]
+                    foreignCurrencyAmountInput = "0"
+                }
+            }
+            .onChange(of: foreignCurrency) { rateInput = "" }
+            .onChange(of: hasForeignCurrency) { _, isEnabled in
+                if !isEnabled {
+                    rateInput = ""
+                    foreignCurrencyAmountInput = "0"
+                    isForeignCurrencyAmountFocused = false
+                }
+            }
+            .confirmationDialog(
+                AppLocalization.text("Choose the app currency"),
+                isPresented: $isBaseCurrencyPickerPresented,
+                titleVisibility: .visible
+            ) {
+                ForEach(BaseCurrencyType.allCases) { currency in
+                    Button(currency.displayName) {
+                        baseCurrency = currency
+                    }
+                }
+            }
+            .confirmationDialog(
+                AppLocalization.text("Choose a currency"),
+                isPresented: $isForeignCurrencyPickerPresented,
+                titleVisibility: .visible
+            ) {
+                ForEach(ForeignCurrencyType.available(excluding: baseCurrency.rawValue)) { currency in
+                    Button(currency.displayName) {
+                        foreignCurrency = currency
+                    }
+                }
+            }
         }
     }
 
     private var stepHeader: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Шаг \(currentStep) из 5")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(AppLocalization.format("Step %@ of %@", String(currentStep), String(stepCount)))
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(AppTheme.secondaryText)
+
+                ProgressView(value: Double(currentStep), total: Double(stepCount))
+                    .progressViewStyle(.linear)
+                    .tint(AppTheme.accent)
+                    .scaleEffect(x: 1, y: 1.5, anchor: .center)
+            }
 
             Text(stepTitle)
                 .font(.title2.weight(.semibold))
+                .frame(maxWidth: .infinity, alignment: contentStep == .finances ? .leading : .center)
 
-            Text(stepDescription)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
+            if !isStrategyStep && contentStep != .finances {
+                Text(stepDescription)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
         }
+    }
+
+    private var isStrategyStep: Bool {
+        contentStep == .strategy
     }
 
     private var financesStep: some View {
         VStack(alignment: .leading, spacing: 14) {
             fieldCard {
-                inputField(
-                    title: "Средний доход за месяц*",
-                    text: $monthlyIncomeInput,
-                    prompt: "Например, 120 000"
-                )
-
-                inputField(
-                    title: "Накопленный капитал*",
-                    text: $capitalInput,
-                    prompt: "Можно отрицательное значение"
-                )
-
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Тип жилья*")
+                    Text(AppLocalization.text("App currency"))
                         .font(.subheadline.weight(.medium))
 
-                    Picker("Тип жилья", selection: $housingType) {
+                    Button {
+                        isBaseCurrencyPickerPresented = true
+                    } label: {
+                        HStack(spacing: 8) {
+                            Text(baseCurrency.displayName)
+                            Spacer(minLength: 8)
+                            Text(AppCurrencyFormatter.symbol(for: baseCurrency.rawValue))
+                                .foregroundStyle(AppTheme.secondaryText)
+                            Image(systemName: "chevron.up.chevron.down")
+                                .font(.caption.weight(.semibold))
+                        }
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(AppTheme.accent)
+                        .padding(.horizontal, 14)
+                        .frame(maxWidth: .infinity, minHeight: 50)
+                        .background(AppTheme.cardBackground)
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(AppLocalization.text("App currency"))
+                    .accessibilityValue(baseCurrency.displayName)
+                }
+
+                inputField(
+                    title: AppLocalization.text("Your monthly income"),
+                    text: $monthlyIncomeInput,
+                    prompt: AppLocalization.text("For example, 120 000"),
+                    autoFocus: true
+                )
+
+                inputField(
+                    title: AppLocalization.text("Current capital"),
+                    text: $capitalInput,
+                    prompt: AppLocalization.text("For example, 50 000 or -20 000"),
+                    allowsNegative: true,
+                    caption: AppLocalization.text("If your capital is negative, the starting budget will be zero.")
+                )
+
+                onboardingFieldsDivider
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Toggle(AppLocalization.text("Foreign currency holdings"), isOn: $hasForeignCurrency)
+                        .font(.subheadline.weight(.medium))
+
+                    if hasForeignCurrency {
+                        Button {
+                            isForeignCurrencyAmountFocused = false
+                            isForeignCurrencyPickerPresented = true
+                        } label: {
+                            HStack(spacing: 8) {
+                                Text(foreignCurrency.displayName)
+                                    .font(.body.weight(.medium))
+                                Spacer(minLength: 8)
+                                Image(systemName: "chevron.up.chevron.down")
+                                    .font(.caption.weight(.semibold))
+                            }
+                            .foregroundStyle(AppTheme.accent)
+                            .padding(.horizontal, 14)
+                            .frame(maxWidth: .infinity)
+                            .frame(minHeight: 50)
+                            .background(AppTheme.cardBackground)
+                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(AppLocalization.text("Currency"))
+
+                        inputField(
+                            title: AppLocalization.format("Amount in %@", foreignCurrency.rawValue),
+                            text: $foreignCurrencyAmountInput,
+                            prompt: "0",
+                            currencyCode: foreignCurrency.rawValue,
+                            externalFocus: $isForeignCurrencyAmountFocused
+                        )
+                        ExchangeRateField(input: $rateInput, foreignCode: foreignCurrency.rawValue,
+                                          baseCode: baseCurrency.rawValue)
+                    }
+                }
+
+                onboardingFieldsDivider
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(AppLocalization.text("Housing type"))
+                        .font(.subheadline.weight(.medium))
+
+                    Picker(AppLocalization.text("Housing type"), selection: $housingType) {
                         ForEach(SetupHousingType.allCases) { type in
                             Text(type.title).tag(type)
                         }
@@ -97,359 +233,258 @@ struct StartOnboardingFlowView: View {
                 }
 
                 inputField(
-                    title: "\(housingType.costTitle)*",
+                    title: housingType.costTitle,
                     text: $housingCostInput,
-                    prompt: "Ежемесячная сумма"
+                    prompt: AppLocalization.text("Monthly amount")
                 )
+
+                onboardingFieldsDivider
+                familyFields
+
+                if housingCostExceedsIncome {
+                    validationText(AppLocalization.text("Housing costs cannot exceed your average monthly income."))
+                }
+
+                if !isStepTwoValid && (!hasForeignCurrency || ForeignHolding.parseRate(rateInput) != nil) {
+                    validationText(stepTwoValidationMessage)
+                }
             }
 
-            if !isStepOneValid {
-                validationText(stepOneValidationMessage)
-            }
         }
     }
 
-    private var familyStep: some View {
+    private var onboardingFieldsDivider: some View {
+        Rectangle()
+            .fill(AppTheme.secondaryText.opacity(0.2))
+            .frame(height: 1)
+            .padding(.vertical, 4)
+            .accessibilityHidden(true)
+    }
+
+    private var familyFields: some View {
         VStack(alignment: .leading, spacing: 14) {
-            fieldCard {
-                Stepper("Взрослые: \(dependentsCount)", value: $dependentsCount, in: 0...12)
 
-                Stepper("Стариков: \(elderlyDependentsCount)", value: $elderlyDependentsCount, in: 0...12)
+            Toggle(AppLocalization.text("Spouse"), isOn: $hasPartner)
 
-                Stepper("Дети до 12 лет: \(childrenCount)", value: $childrenCount, in: 0...12)
+            Toggle(AppLocalization.text("Children"), isOn: Binding(
+                get: { childrenCount > 0 },
+                set: { childrenCount = $0 ? 1 : 0 }
+            ))
 
-                Stepper("Домашние животныхе: \(petsCount)", value: $petsCount, in: 0...12)
+            Toggle(AppLocalization.text("Pets"), isOn: Binding(
+                get: { petsCount > 0 },
+                set: { petsCount = $0 ? 1 : 0 }
+            ))
 
-                Toggle("Есть авто", isOn: $hasCar)
+            Toggle(AppLocalization.text("Car"), isOn: $hasCar)
 
-                Toggle("Есть кредит", isOn: $hasCredit)
-
-                if hasCredit {
-                    inputField(
-                        title: "Ежемесячный платеж по кредиту*",
-                        text: $creditPaymentInput,
-                        prompt: "Например, 15 000"
-                    )
-                }
-            }
-
-            if !isStepTwoValid {
-                validationText(stepTwoValidationMessage)
-            }
-        }
-        .onChange(of: hasCredit) { _, newValue in
-            if !newValue {
-                creditPaymentInput = ""
-            }
         }
     }
 
-    private var customCardsStep: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            if let preview {
-                let descriptors = builder.onboardingCardDescriptors(for: resolvedInput)
-                ForEach(preview.configuration.categoryBudgets) { budget in
-                    if let allocation = preview.distribution.categoryAllocations.first(where: { $0.type == budget.type }) {
-                        onboardingCategorySection(
-                            budget: budget,
-                            allocation: allocation,
-                            descriptors: descriptors.filter { $0.categoryType == budget.type }
-                        )
-                    }
-                }
-            } else {
-                validationText("Не удалось рассчитать карты потребностей. Проверьте введенные значения.")
-            }
-
-        }
+    private var goalsStep: some View {
+        OnboardingFinancialGoalsView(
+            goals: goals,
+            currencyCode: baseCurrency.rawValue,
+            onAddGoal: { isGoalEditorPresented = true }
+        )
     }
 
     private var strategyStep: some View {
         VStack(alignment: .leading, spacing: 12) {
-            ForEach(StartStrategyType.allCases) { item in
-                Button {
-                    strategy = item
-                } label: {
-                    HStack(alignment: .top, spacing: 12) {
-                        Image(systemName: strategy == item ? "largecircle.fill.circle" : "circle")
-                            .font(.title3)
-                            .foregroundStyle(strategy == item ? .green : .secondary)
+            if let preview {
+                sharedCategoryBudgetsResultCard(preview: preview)
+            } else {
+                summarySectionCard {
+                    strategySelectionControls
+                    validationText(AppLocalization.text("Could not calculate the budget allocation."))
+                }
+            }
 
-                        VStack(alignment: .leading, spacing: 6) {
+        }
+    }
+
+    private var strategySelectionControls: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                ForEach(StartStrategyType.allCases) { item in
+                    Button {
+                        strategy = item
+                    } label: {
+                        VStack(spacing: 7) {
+                            Image(systemName: strategy == item ? "largecircle.fill.circle" : "circle")
+                                .font(.subheadline)
+                                .foregroundStyle(strategy == item ? AppTheme.accent : .secondary)
+
                             Text(item.title)
-                                .font(.headline)
+                                .font(.caption.weight(.semibold))
                                 .foregroundStyle(.primary)
-                            Text(item.summary)
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+                                .lineLimit(2)
+                                .minimumScaleFactor(0.75)
                         }
-
-                        Spacer()
-                    }
-                    .padding()
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(AppTheme.panelBackground)
-                    .clipShape(RoundedRectangle(cornerRadius: 14))
-                }
-                .buttonStyle(.plain)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var summaryStep: some View {
-        if let preview = preview {
-            VStack(alignment: .leading, spacing: 16) {
-                summaryMetrics(preview: preview)
-
-                if !preview.warnings.isEmpty {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Предупреждения")
-                            .font(.headline)
-
-                        ForEach(preview.warnings, id: \.self) { warning in
-                            Text("• \(warning)")
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 10)
+                        .frame(maxWidth: .infinity, minHeight: 68)
+                        .background(AppTheme.cardBackground)
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 12)
+                                .stroke(
+                                    strategy == item ? AppTheme.accent : Color.clear,
+                                    lineWidth: 1.5
+                                )
                         }
                     }
-                    .padding()
-                    .background(AppTheme.panelBackground)
-                    .clipShape(RoundedRectangle(cornerRadius: 14))
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(strategy == item ? .isSelected : [])
                 }
             }
-        } else {
-            validationText("Не удалось собрать итоговую конфигурацию. Проверьте введенные значения.")
-        }
-    }
 
-    private func summaryMetrics(preview: StartOnboardingPreview) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Итог")
-                .font(.headline)
-
-            metricRow("Стратегия", strategy.title)
-            metricRow("Минимальная сумма в месяц для проживания", preview.configuration.monthlyMinimumExcludingEmergency, isCurrency: true)
-            metricRow("Базовые расходы на жизнь", preview.configuration.mandatoryLivingMonthly, isCurrency: true)
-            metricRow("Величина финансовой подушки", preview.configuration.emergencyTarget, isCurrency: true)
-            metricRow("Данная сумма взята из вашего капитала, так как ежемесячного дохода не хватает для покрытия минимальной потребности", preview.configuration.capitalAppliedToMinimums, isCurrency: true)
-            metricRow("\"Свободный капитал\" - остаток от вашего капитала после распределения дефицитов", preview.configuration.remainingFreeCapital, isCurrency: true)
-
-            if let months = preview.configuration.freeCapitalCoverageMonths {
-                metricRow("Хватит свободного капитала на:", "\(String(format: "%.2f", months)) мес.")
-            } else {
-                metricRow("Срок проживания в месяцах на свободном капитале", "Не определяется")
-            }
-
-            if preview.configuration.totalDeficit > 0.01 {
-                metricRow("Дефицит денег для покрытия минимального проживания", preview.configuration.totalDeficit, isCurrency: true, color: .red)
-            }
-        }
-        .padding()
-        .background(AppTheme.panelBackground)
-        .clipShape(RoundedRectangle(cornerRadius: 14))
-    }
-
-    private func metricRow(
-        _ title: String,
-        _ value: String,
-        color: Color = .secondary
-    ) -> some View {
-        HStack {
-            Text(title)
-                .font(.subheadline)
-            Spacer()
-            Text(value)
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(color)
-        }
-    }
-
-    private func metricRow(
-        _ title: String,
-        _ value: Double,
-        isCurrency: Bool,
-        color: Color = .secondary
-    ) -> some View {
-        HStack {
-            Text(title)
-                .font(.subheadline)
-            Spacer()
-            if isCurrency {
-                Text(currency(value))
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(color)
-            } else {
-                Text("\(value, specifier: "%.2f")")
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(color)
-            }
-        }
-    }
-
-    private func onboardingCategorySection(
-        budget: StartCategoryBudget,
-        allocation: CategoryAllocation,
-        descriptors: [StartSystemCardDescriptor]
-    ) -> some View {
-        let displayedCards = descriptors.map { descriptor in
-            OnboardingDisplayedCard(
-                descriptor: descriptor,
-                allocation: allocation.subcategoryAllocations.first(where: { $0.systemKey == descriptor.systemKey })
-            )
-        }
-        let activeCards = displayedCards.filter { !$0.descriptor.isRecommended || $0.descriptor.isActive }
-        let recommendedCards = displayedCards.filter { $0.descriptor.isRecommended && !$0.descriptor.isActive }
-        let totalIncome = preview?.distribution.income ?? 0
-        let settledAmount = allocation.allocatedAmount
-
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text(budget.type.title)
-                    .font(.headline)
-                Spacer()
-                Text("\(budget.percentage, specifier: "%.0f")%")
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(.secondary)
-            }
-
-            Text("Зачислено \(currency(settledAmount)) из \(currency(budget.monthlyAmount))")
+            Text(strategy.summary)
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
-
-            VStack(alignment: .leading, spacing: 10) {
-                Text("Текущие")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.secondary)
-
-                ForEach(activeCards) { card in
-                    onboardingSubcategoryCard(card, totalIncome: totalIncome)
-                }
-            }
-
-            if !recommendedCards.isEmpty {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("Рекомендуемые")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.secondary)
-
-                    ForEach(recommendedCards) { card in
-                        onboardingSubcategoryCard(card, totalIncome: totalIncome)
-                    }
-                }
-            }
+                .lineLimit(2, reservesSpace: true)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+                .padding(12)
+                .background(AppTheme.cardBackground)
+                .clipShape(RoundedRectangle(cornerRadius: 12))
         }
-        .padding()
-        .background(AppTheme.panelBackground)
-        .clipShape(RoundedRectangle(cornerRadius: 14))
     }
 
-    private func onboardingSubcategoryCard(
-        _ card: OnboardingDisplayedCard,
-        totalIncome: Double
+    private func sharedCategoryBudgetsResultCard(
+        preview: StartOnboardingPreview
     ) -> some View {
-        let descriptor = card.descriptor
-        let allocation = card.allocation
-        let incomeShare = allocation.map { incomeSharePercent(for: $0, totalIncome: totalIncome) } ?? 0
-        let isInactiveRecommendation = descriptor.isRecommended && !descriptor.isActive
+        let sharedAllocations = preview.distribution.categoryAllocations
 
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top, spacing: 12) {
-                Image(systemName: descriptor.iconName)
-                    .frame(width: 24)
-                    .foregroundStyle(isInactiveRecommendation ? .secondary : .primary)
+        return summarySectionCard {
+            strategySelectionControls
+            summaryDivider
 
-                Text(descriptor.name)
-                    .font(.subheadline.weight(.medium))
-
-                Spacer()
-
-                VStack(alignment: .trailing, spacing: 6) {
-                    HStack(spacing: 8) {
-                        Text("От дохода: \(percentText(incomeShare))")
-                            .font(.caption.weight(.semibold))
+            ForEach(sharedAllocations) { allocation in
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(allocation.type.title)
+                            .font(.subheadline.weight(.semibold))
+                        Text(percentText(allocation.percentage))
+                            .font(.caption)
                             .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.85)
+                        Spacer(minLength: 12)
+                        Text(currency(allocation.remainingAmount))
+                            .font(.subheadline.monospacedDigit().weight(.semibold))
                     }
+
+                    CategoryBudgetIndicatorView(
+                        category: allocation,
+                        currencyCode: baseCurrency.rawValue,
+                        showsSpentAmount: false,
+                        showsLegend: false
+                    )
+
+                    Text(onboardingCategoryDescription(allocation.type))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                if allocation.id != sharedAllocations.last?.id {
+                    summaryDivider
                 }
             }
 
-            VStack(alignment: .leading, spacing: 6) {
-                Text(currency(allocation?.allocatedAmount ?? 0))
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(isInactiveRecommendation ? .secondary : .primary)
-
-                Text(descriptor.note ?? " ")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-                    .frame(maxWidth: .infinity, minHeight: 34, alignment: .topLeading)
-            }
-        }
-        .padding()
-        .background(AppTheme.cardBackground)
-        .clipShape(RoundedRectangle(cornerRadius: 14))
-        .opacity(isInactiveRecommendation ? 0.6 : 1)
-        .contentShape(RoundedRectangle(cornerRadius: 14))
-        .onTapGesture {
-            guard descriptor.isRecommended else { return }
-            withAnimation(.easeInOut(duration: 0.2)) {
-                if descriptor.isActive {
-                    selectedRecommendationKeys.remove(descriptor.systemKey)
-                } else {
-                    selectedRecommendationKeys.insert(descriptor.systemKey)
-                }
-            }
         }
     }
 
-    private func onboardingParameterRow(
-        _ title: String,
-        _ value: String,
-        valueColor: Color = .secondary,
-        titleFont: Font = .caption,
-        valueFont: Font = .caption.weight(.medium)
-    ) -> some View {
-        HStack(alignment: .top, spacing: 12) {
-            Text(title)
-                .font(titleFont)
-                .foregroundStyle(.secondary)
-            Spacer(minLength: 12)
-            Text(value)
-                .font(valueFont)
-                .foregroundStyle(valueColor)
-                .multilineTextAlignment(.trailing)
+    private func onboardingCategoryDescription(_ type: ExpenseCategoryType) -> String {
+        switch type {
+        case .essentials:
+            return AppLocalization.text("Spending on basic needs, health, and supporting your family.")
+        case .wants:
+            return AppLocalization.text("Spending on comfort, experiences, and personal growth.")
+        case .savings:
+            return AppLocalization.text("Savings, investments, projects, and goals.")
         }
+    }
+
+    private func summarySectionCard<Content: View>(
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            content()
+        }
+        .padding()
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(AppTheme.panelBackground)
+        .clipShape(RoundedRectangle(cornerRadius: 16))
+    }
+
+    private var summaryDivider: some View {
+        Divider()
+            .overlay(Color.secondary.opacity(0.12))
     }
 
     private var footer: some View {
-        HStack {
+        HStack(spacing: 12) {
             if currentStep > 1 {
-                Button("Назад") {
+                Button {
                     currentStep -= 1
+                } label: {
+                    Text(AppLocalization.text("Back"))
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 50)
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.plain)
+                .foregroundStyle(AppTheme.primaryText)
+                .background(AppTheme.cardBackground)
+                .overlay {
+                    RoundedRectangle(cornerRadius: 14)
+                        .stroke(AppTheme.mutedIcon.opacity(0.35), lineWidth: 1)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 14))
             }
 
-            Spacer()
-
-            if currentStep < 5 {
-                Button("Далее") {
+            if currentStep < stepCount {
+                Button {
                     currentStep += 1
+                } label: {
+                    primaryFooterLabel(AppLocalization.text("Next"))
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.plain)
                 .disabled(!canAdvance)
+                .foregroundStyle(primaryFooterTextColor(isEnabled: canAdvance))
+                .background(primaryFooterBackground(isEnabled: canAdvance))
+                .clipShape(RoundedRectangle(cornerRadius: 14))
             } else {
-                Button("Создать стартовое состояние") {
-                    if let configuration = preview?.configuration {
-                        onComplete(configuration)
+                let canStart = preview != nil
+                Button {
+                    if let preview {
+                        onComplete(builder.buildPreview(input: preview.configuration.input, finalizesBudget: true))
                     }
+                } label: {
+                    primaryFooterLabel(AppLocalization.text("Start"))
                 }
-                .buttonStyle(.borderedProminent)
-                .disabled(preview == nil)
+                .buttonStyle(.plain)
+                .disabled(!canStart)
+                .foregroundStyle(primaryFooterTextColor(isEnabled: canStart))
+                .background(primaryFooterBackground(isEnabled: canStart))
+                .clipShape(RoundedRectangle(cornerRadius: 14))
             }
         }
+    }
+
+    private func primaryFooterLabel(_ title: String) -> some View {
+        Text(title)
+            .font(.subheadline.weight(.semibold))
+            .frame(maxWidth: .infinity)
+            .frame(height: 50)
+    }
+
+    private func primaryFooterBackground(isEnabled: Bool) -> Color {
+        isEnabled ? AppTheme.accent : AppTheme.cardBackground
+    }
+
+    private func primaryFooterTextColor(isEnabled: Bool) -> Color {
+        isEnabled ? AppTheme.primaryText : AppTheme.primaryText.opacity(0.58)
     }
 
     private func fieldCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
@@ -462,237 +497,125 @@ struct StartOnboardingFlowView: View {
     private func inputField(
         title: String,
         text: Binding<String>,
-        prompt: String
+        prompt: String,
+        currencyCode: String? = nil,
+        allowsNegative: Bool = false,
+        autoFocus: Bool = false,
+        caption: String? = nil,
+        externalFocus: Binding<Bool>? = nil
     ) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 7) {
             Text(title)
                 .font(.subheadline.weight(.medium))
+                .foregroundStyle(AppTheme.primaryText)
 
-            TextField(prompt, text: text)
-                .keyboardType(.decimalPad)
-                .textFieldStyle(.roundedBorder)
-        }
-    }
+            CurrencyInput(
+                text: text,
+                placeholder: prompt,
+                currencyCode: currencyCode ?? baseCurrency.rawValue,
+                allowsNegative: allowsNegative,
+                style: .card,
+                autoFocus: autoFocus,
+                externalFocus: externalFocus
+            )
 
-    private func infoCard(title: String, text: String) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title)
-                .font(.headline)
-            Text(text)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
+            if let caption {
+                Text(caption)
+                    .font(.caption)
+                    .foregroundStyle(AppTheme.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
-        .padding()
-        .background(AppTheme.panelBackground)
-        .clipShape(RoundedRectangle(cornerRadius: 14))
     }
 
     private func validationText(_ text: String) -> some View {
         Text(text)
             .font(.caption)
-            .foregroundStyle(.red)
+            .foregroundStyle(AppTheme.negative)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     private var stepTitle: String {
-        switch currentStep {
-        case 1:
-            return "Финансы и жилье"
-        case 2:
-            return "Иждивенцы"
-        case 3:
-            return "Выбор стратегии"
-        case 4:
-            return "Карты потребностей"
-        default:
-            return "Итоговая конфигурация"
+        switch contentStep {
+        case .finances: return AppLocalization.text("Your details")
+        case .strategy: return AppLocalization.text("Choose your financial strategy")
+        case .goals: return AppLocalization.text("Financial goals")
         }
     }
 
     private var stepDescription: String {
-        switch currentStep {
-        case 1:
-            return "Введи данные для распределения стартового бюджета на потребности."
-        case 2:
-            return "Данные параметры влияют на дополнительные расходы по содержанию иждивенцев"
-        case 3:
-            return "Выбери стратегию своего бюджета."
-        case 4:
-            return "Проверь финальные карты потребностей."
-        default:
-            return "Итоговые данные."
-        }
+        AppLocalization.text("Tap the plus button if you want to set major financial goals for yourself. For example, save to buy an apartment or a car. If you have no financial goals, tap Start.")
     }
 
     private var isStepOneValid: Bool {
-        parsedDouble(monthlyIncomeInput) > 0 && parsedDouble(housingCostInput) > 0
+        parsedDouble(monthlyIncomeInput) > 0
+            && parsedDouble(housingCostInput) > 0
+            && !housingCostExceedsIncome
     }
 
-    private var stepOneValidationMessage: String {
-        if parsedDouble(monthlyIncomeInput) <= 0 {
-            return "Введите доход больше 0."
-        }
-        if parsedDouble(housingCostInput) <= 0 {
-            return "Введите ежемесячную стоимость жилья больше 0."
-        }
-        return ""
+    private var housingCostExceedsIncome: Bool {
+        let monthlyIncome = parsedDouble(monthlyIncomeInput)
+        let housingCost = parsedDouble(housingCostInput)
+        return monthlyIncome > 0 && housingCost > monthlyIncome
     }
 
     private var isStepTwoValid: Bool {
-        if hasCredit && parsedDouble(creditPaymentInput) <= 0 {
-            return false
-        }
-
-        return true
+        BudgetInputLimit.isValid(parsedDouble(monthlyIncomeInput))
+            && BudgetInputLimit.isValid(parsedDouble(housingCostInput))
+            && BudgetInputLimit.isValid(parsedDouble(capitalInput), allowsNegative: true)
+            && (!hasForeignCurrency || (BudgetInputLimit.isValid(parsedDouble(foreignCurrencyAmountInput))
+                && ForeignHolding.parseRate(rateInput) != nil))
+            && resolvedInput.hasValidAmounts
     }
 
     private var stepTwoValidationMessage: String {
-        if hasCredit && parsedDouble(creditPaymentInput) <= 0 {
-            return "Введите ежемесячный платеж по кредиту."
-        }
-        return ""
+        AppLocalization.format("Check the amounts: the maximum is %@. The savings currency must differ from the main currency.",
+                               AppCurrencyFormatter.numberString(BudgetInputLimit.maximumAmount))
     }
 
     private var canAdvance: Bool {
-        switch currentStep {
-        case 1:
-            return isStepOneValid
-        case 2:
-            return isStepTwoValid
-        case 3:
-            return true
-        case 4:
-            return true
-        default:
-            return preview != nil
+        switch contentStep {
+        case .finances: return isStepOneValid && isStepTwoValid
+        case .strategy, .goals: return preview != nil
         }
     }
 
     private var preview: StartOnboardingPreview? {
         guard isStepOneValid, isStepTwoValid else { return nil }
-        return builder.buildPreview(input: resolvedInput)
+        let result = builder.buildPreview(input: resolvedInput, finalizesBudget: false)
+        return result.validationMessage == nil ? result : nil
     }
 
     private var resolvedInput: StartOnboardingInput {
         StartOnboardingInput(
+            baseCurrency: baseCurrency,
             monthlyIncome: parsedDouble(monthlyIncomeInput),
             capital: parsedDouble(capitalInput),
             housingType: housingType,
             housingCost: parsedDouble(housingCostInput),
             hasCar: hasCar,
-            dependentsCount: dependentsCount,
-            elderlyDependentsCount: elderlyDependentsCount,
+            hasPartner: hasPartner,
             childrenCount: childrenCount,
             petsCount: petsCount,
-            hasCredit: hasCredit,
-            creditMonthlyPayment: parsedDouble(creditPaymentInput),
             strategy: strategy,
-            customCards: [],
-            selectedRecommendationKeys: Array(selectedRecommendationKeys).sorted { $0.rawValue < $1.rawValue }
+            goals: goals,
+            foreignCurrency: foreignCurrency,
+            foreignCurrencyAmount: hasForeignCurrency
+                ? parsedDouble(foreignCurrencyAmountInput)
+                : 0,
+            foreignExchangeRate: hasForeignCurrency ? ForeignHolding.parseRate(rateInput) : nil
         )
     }
 
     private func parsedDouble(_ input: String) -> Double {
-        let normalized = input
-            .replacingOccurrences(of: " ", with: "")
-            .replacingOccurrences(of: ",", with: ".")
-        return Double(normalized) ?? 0
+        CurrencyInputFormatter.value(from: input)
     }
 
     private func currency(_ value: Double) -> String {
-        AppCurrencyFormatter.string(value, currencyCode: "UAH")
-    }
-
-    private func categoryBasePercentage(for allocation: CategoryAllocation) -> Double {
-        allocation.subcategoryAllocations.reduce(0) { partialResult, subcategory in
-            partialResult + subcategory.basePercentage
-        }
-    }
-
-    private func currentMinimumAmount(for subcategory: SubcategoryAllocation) -> Double {
-        let minimum = max(0, subcategory.minLimit ?? 0)
-        return max(0, minimum - max(0, subcategory.deficitAmount))
-    }
-
-    private func maxLimitText(for subcategory: SubcategoryAllocation) -> String {
-        guard let maxLimit = subcategory.maxLimit, maxLimit > 0 else {
-            return "Не задана"
-        }
-        return currency(maxLimit)
+        AppCurrencyFormatter.string(value, currencyCode: baseCurrency.rawValue)
     }
 
     private func percentText(_ value: Double) -> String {
-        "\(String(format: "%.2f", value))%"
+        AppCurrencyFormatter.percentString(value)
     }
-
-    private func incomeSharePercent(
-        for subcategory: SubcategoryAllocation,
-        totalIncome: Double
-    ) -> Double {
-        guard totalIncome > 0.0001 else { return 0 }
-        return (subcategory.allocatedAmount / totalIncome) * 100.0
-    }
-
-    private func onboardingCardExpansionKey(
-        categoryType: ExpenseCategoryType,
-        subcategory: SubcategoryAllocation
-    ) -> String {
-        let normalizedName = subcategory.name.trimmingCharacters(in: .whitespacesAndNewlines)
-        return "\(categoryType.rawValue)|\(subcategory.isSystem ? "system" : "custom")|\(normalizedName)|\(subcategory.iconName)"
-    }
-
-    private func toggleOnboardingCardExpansion(key: String) {
-        if expandedCardKeys.contains(key) {
-            expandedCardKeys.remove(key)
-        } else {
-            expandedCardKeys.insert(key)
-        }
-    }
-
-    private func cardDescription(for subcategory: SubcategoryAllocation) -> String? {
-        switch subcategory.name {
-        case "Жилье":
-            return housingType == .rented
-                ? "Аренда, коммунальные, ремонт, клининг..."
-                : "Коммунальные, ремонт, клининг..."
-        case "Питание":
-            return "Продукты, кафе, столовые, фастфуд..."
-        case "Здоровье":
-            return "Лекарства, витамины, бады, больницы, стоматология, пансионаты, процедуры"
-        case "Гигиена":
-            return "Парикмахерские, уход за телом и зубами..."
-        case "Дети":
-            return "Все детские расходы, кроме питания и здоровья"
-        case "Транспорт":
-            return hasCar ? "Бензин, ТО, ремонт, обслуживание, тюнинг" : "Общественный транспорт, такси"
-        case "Животные":
-            return "Корм, уход, ветврач"
-        case "Шоппинг", "Шопинг":
-            return "Торговые центы, одежда, любой вид покупок"
-        case "Хобби":
-            return "Затраты на любимое дело"
-        case "Развлечения", "Досуг":
-            return "Театры, прогулки, концерты, клубы..."
-        case "Путешествия", "Путешествие":
-            return "Поездки, билеты, отпуск"
-        case "Подарки":
-            return "Праздники, сюрпризы, внимание близким"
-        case "Спорт":
-            return "Зал, секции, инвентарь"
-        case "Подушка":
-            return "Финансовая продушка на 6 месяцев проживания"
-        case "Долг":
-            return "Создается при отрицательном капитале"
-        case "Кредит":
-            return "Создается при наличии ежемесячного платежа"
-        default:
-            return nil
-        }
-    }
-}
-
-private struct OnboardingDisplayedCard: Identifiable {
-    let descriptor: StartSystemCardDescriptor
-    let allocation: SubcategoryAllocation?
-
-    var id: String { descriptor.id }
 }

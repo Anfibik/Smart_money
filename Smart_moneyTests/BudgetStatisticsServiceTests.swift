@@ -1,4 +1,5 @@
 import XCTest
+@testable import Smart_money
 
 final class BudgetStatisticsServiceTests: XCTestCase {
     private var calendar: Calendar!
@@ -33,7 +34,7 @@ final class BudgetStatisticsServiceTests: XCTestCase {
             ),
             BudgetHistoryEvent(
                 createdAt: makeDate(year: 2026, month: 3, day: 6, hour: 14),
-                type: .transferFromFreeCapital,
+                type: .categoryReallocation,
                 amount: 50,
                 currencyCode: "UAH",
                 categoryType: .essentials,
@@ -41,6 +42,18 @@ final class BudgetStatisticsServiceTests: XCTestCase {
                 subcategoryID: foodID,
                 subcategoryNameSnapshot: "Питание",
                 iconNameSnapshot: "fork.knife"
+            ),
+            BudgetHistoryEvent(
+                createdAt: makeDate(year: 2026, month: 3, day: 7, hour: 9),
+                type: .currencyConversion,
+                amount: 100,
+                currencyCode: "USD",
+                categoryType: .savings,
+                categoryTitleSnapshot: "Финансы",
+                subcategoryID: UUID(),
+                subcategoryNameSnapshot: "Валюта",
+                iconNameSnapshot: "dollarsign.arrow.circlepath",
+                counterpartyNameSnapshot: "4 150,00 ₴, курс 41.5"
             )
         ]
 
@@ -53,17 +66,14 @@ final class BudgetStatisticsServiceTests: XCTestCase {
         )
         let summary = service.buildSummary(from: periodEvents)
 
-        XCTAssertEqual(periodEvents.count, 3)
+        XCTAssertEqual(periodEvents.count, 4)
         XCTAssertEqual(summary.totalIncome, 1000, accuracy: 0.0001)
         XCTAssertEqual(summary.totalExpense, 200, accuracy: 0.0001)
         XCTAssertEqual(summary.netResult, 800, accuracy: 0.0001)
-        XCTAssertEqual(summary.transferOperationsCount, 1)
-        XCTAssertEqual(summary.operationCount, 3)
-        XCTAssertEqual(summary.expenseByCategory.first?.title, "Основные")
-        XCTAssertEqual(summary.expenseSubcategoriesByCategory.first?.title, "Основные")
-        XCTAssertEqual(summary.expenseSubcategoriesByCategory.first?.subcategories.first?.title, "Питание")
-        let foodAmount = summary.expenseSubcategoriesByCategory.first?.subcategories.first?.amount
-        XCTAssertEqual(foodAmount ?? 0, 200, accuracy: 0.0001)
+        XCTAssertEqual(summary.transferOperationsCount, 2)
+        XCTAssertEqual(summary.operationCount, 4)
+        XCTAssertEqual(summary.incomeOperationsCount, 1)
+        XCTAssertEqual(summary.expenseOperationsCount, 1)
     }
 
     func testYearSummaryAggregatesAcrossSelectedCalendarYear() {
@@ -118,11 +128,13 @@ final class BudgetStatisticsServiceTests: XCTestCase {
         XCTAssertEqual(periodEvents.count, 3)
         XCTAssertEqual(summary.totalIncome, 2000, accuracy: 0.0001)
         XCTAssertEqual(summary.totalExpense, 800, accuracy: 0.0001)
-        XCTAssertEqual(summary.largestExpense, 500, accuracy: 0.0001)
-        XCTAssertEqual(summary.expenseSubcategoriesByCategory.map(\.title), ["Накопления", "Основные"])
+        XCTAssertEqual(summary.netResult, 1200)
+        XCTAssertEqual(summary.operationCount, 3)
+        XCTAssertEqual(summary.incomeOperationsCount, 1)
+        XCTAssertEqual(summary.expenseOperationsCount, 2)
     }
 
-    func testSubcategoryStatisticsIncludeAllExpenseCardsGroupedByCategory() {
+    func testMonthTotalsIncludeExpensesFromAllCards() {
         let events = (1...6).map { index in
             BudgetHistoryEvent(
                 createdAt: makeDate(year: 2026, month: 3, day: index),
@@ -146,9 +158,33 @@ final class BudgetStatisticsServiceTests: XCTestCase {
         )
         let summary = service.buildSummary(from: periodEvents)
 
-        XCTAssertEqual(summary.expenseSubcategoriesByCategory.count, 1)
-        XCTAssertEqual(summary.expenseSubcategoriesByCategory.first?.subcategories.count, 6)
-        XCTAssertEqual(summary.expenseSubcategoriesByCategory.first?.subcategories.first?.title, "Карточка 6")
+        XCTAssertEqual(summary.totalExpense, 210)
+        XCTAssertEqual(summary.totalIncome, 0)
+        XCTAssertEqual(summary.netResult, -210)
+        XCTAssertEqual(summary.expenseOperationsCount, 6)
+        XCTAssertEqual(summary.operationCount, 6)
+        XCTAssertEqual(summary.transferOperationsCount, 0)
+    }
+
+    func testEmptyPeriodHasZeroResultsAndCounts() {
+        XCTAssertEqual(service.buildSummary(from: []), .empty)
+    }
+
+    func testResultsRetainCentPrecisionAndExcludeInformationalAmounts() {
+        let events = [
+            BudgetHistoryEvent(type: .income, amount: 0.1, currencyCode: "UAH"),
+            BudgetHistoryEvent(type: .income, amount: 0.2, currencyCode: "UAH"),
+            BudgetHistoryEvent(type: .expense, amount: 0.55, currencyCode: "UAH"),
+            BudgetHistoryEvent(type: .manualCardDeposit, amount: 100, currencyCode: "USD", isInformational: true)
+        ]
+        let summary = service.buildSummary(from: events)
+        XCTAssertEqual(summary.totalIncome, 0.3)
+        XCTAssertEqual(summary.totalExpense, 0.55)
+        XCTAssertEqual(summary.netResult, -0.25)
+        XCTAssertEqual(summary.operationCount, 3)
+        XCTAssertEqual(summary.incomeOperationsCount, 2)
+        XCTAssertEqual(summary.expenseOperationsCount, 1)
+        XCTAssertEqual(summary.transferOperationsCount, 0)
     }
 
     func testAvailableMonthsAndYearsBuildContinuousSelections() {

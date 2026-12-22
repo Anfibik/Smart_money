@@ -1,13 +1,89 @@
 import Foundation
 
+/// Валюта всего бюджета приложения. Отдельная валютная карточка использует
+/// свой более узкий список и не меняет базовую валюту.
+enum BaseCurrencyType: String, Codable, CaseIterable, Hashable, Identifiable {
+    case uah = "UAH"
+    case usd = "USD"
+    case eur = "EUR"
+    case gbp = "GBP"
+    case chf = "CHF"
+    case pln = "PLN"
+    case cad = "CAD"
+    case jpy = "JPY"
+    case cny = "CNY"
+    case rub = "RUB"
+    case byn = "BYN"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .uah: return AppLocalization.text("UAH - Ukrainian hryvnia")
+        case .usd: return AppLocalization.text("USD - US dollar")
+        case .eur: return AppLocalization.text("EUR - Euro")
+        case .gbp: return AppLocalization.text("GBP - Pound sterling")
+        case .chf: return AppLocalization.text("CHF - Swiss franc")
+        case .pln: return AppLocalization.text("PLN - Polish zloty")
+        case .cad: return AppLocalization.text("CAD - Canadian dollar")
+        case .jpy: return AppLocalization.text("JPY - Japanese yen")
+        case .cny: return AppLocalization.text("CNY - Chinese yuan")
+        case .rub: return AppLocalization.text("RUB - Russian ruble")
+        case .byn: return AppLocalization.text("BYN - Belarusian ruble")
+        }
+    }
+}
+
+enum ForeignCurrencyType: String, Codable, CaseIterable, Hashable, Identifiable {
+    static func available(excluding baseCode: String) -> [ForeignCurrencyType] {
+        allCases.filter { $0.rawValue != baseCode }
+    }
+    case usd = "USD"
+    case eur = "EUR"
+    case gbp = "GBP"
+    case chf = "CHF"
+    case pln = "PLN"
+    case cad = "CAD"
+    case jpy = "JPY"
+    case cny = "CNY"
+    case rub = "RUB"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .usd:
+            return AppLocalization.text("USD - US dollar")
+        case .eur:
+            return AppLocalization.text("EUR - Euro")
+        case .gbp:
+            return AppLocalization.text("GBP - Pound sterling")
+        case .chf:
+            return AppLocalization.text("CHF - Swiss franc")
+        case .pln:
+            return AppLocalization.text("PLN - Polish zloty")
+        case .cad:
+            return AppLocalization.text("CAD - Canadian dollar")
+        case .jpy:
+            return AppLocalization.text("JPY - Japanese yen")
+        case .cny:
+            return AppLocalization.text("CNY - Chinese yuan")
+        case .rub:
+            return AppLocalization.text("RUB - Russian ruble")
+        }
+    }
+}
+
 enum SystemSubcategoryKey: String, Codable, CaseIterable, Hashable {
     case housing
     case food
     case health
     case hygiene
+    case household
     case children
     case animals
     case transport
+    case communications
     case shopping
     case hobby
     case travel
@@ -18,59 +94,13 @@ enum SystemSubcategoryKey: String, Codable, CaseIterable, Hashable {
     case subscriptions
     case entertainment
     case emergencyFund
-    case debt
-    case credit
-    case investments
-    case business
     case currency
+    case goal
+    case savings
 
     var defaultName: String {
-        switch self {
-        case .housing:
-            return "Жилье"
-        case .food:
-            return "Питание"
-        case .health:
-            return "Здоровье"
-        case .hygiene:
-            return "Гигиена"
-        case .children:
-            return "Дети"
-        case .animals:
-            return "Животные"
-        case .transport:
-            return "Транспорт"
-        case .shopping:
-            return "Шопинг"
-        case .hobby:
-            return "Хобби"
-        case .travel:
-            return "Путешествия"
-        case .restaurants:
-            return "Рестораны"
-        case .gifts:
-            return "Подарки"
-        case .sport:
-            return "Спорт"
-        case .beauty:
-            return "Красота"
-        case .subscriptions:
-            return "Подписки"
-        case .entertainment:
-            return "Досуг"
-        case .emergencyFund:
-            return "Подушка"
-        case .debt:
-            return "Долг"
-        case .credit:
-            return "Кредит"
-        case .investments:
-            return "Инвестиции"
-        case .business:
-            return "Бизнес"
-        case .currency:
-            return "Валюта"
-        }
+        // Step 1: preserve the existing UI language until screen localization is complete.
+        localizedName()
     }
 
     var defaultIconName: String {
@@ -83,12 +113,16 @@ enum SystemSubcategoryKey: String, Codable, CaseIterable, Hashable {
             return "cross.case.fill"
         case .hygiene:
             return "drop.fill"
+        case .household:
+            return "basket.fill"
         case .children:
             return "figure.2.and.child.holdinghands"
         case .animals:
             return "pawprint.fill"
         case .transport:
             return "car.fill"
+        case .communications:
+            return "wifi"
         case .shopping:
             return "cart.fill"
         case .hobby:
@@ -109,94 +143,35 @@ enum SystemSubcategoryKey: String, Codable, CaseIterable, Hashable {
             return "sparkles"
         case .emergencyFund:
             return "shield.fill"
-        case .debt:
-            return "banknote.fill"
-        case .credit:
-            return "creditcard.fill"
-        case .investments:
-            return "chart.line.uptrend.xyaxis"
-        case .business:
-            return "briefcase.fill"
         case .currency:
             return "dollarsign.arrow.circlepath"
+        case .goal:
+            return "target"
+        case .savings:
+            return "banknote.fill"
         }
     }
 
-    static func inferred(from name: String, isSystem: Bool) -> SystemSubcategoryKey? {
-        guard isSystem else { return nil }
-
-        switch name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
-        case "жилье":
-            return .housing
-        case "питание":
-            return .food
-        case "здоровье":
-            return .health
-        case "гигиена":
-            return .hygiene
-        case "дети":
-            return .children
-        case "животные":
-            return .animals
-        case "транспорт":
-            return .transport
-        case "шопинг":
-            return .shopping
-        case "хобби":
-            return .hobby
-        case "путешествия", "путешествие":
-            return .travel
-        case "рестораны":
-            return .restaurants
-        case "подарки":
-            return .gifts
-        case "спорт":
-            return .sport
-        case "красота":
-            return .beauty
-        case "подписки":
-            return .subscriptions
-        case "развлечения", "досуг":
-            return .entertainment
-        case "подушка":
-            return .emergencyFund
-        case "долг":
-            return .debt
-        case "кредит":
-            return .credit
-        case "инвестиции":
-            return .investments
-        case "бизнес":
-            return .business
-        case "валюта":
-            return .currency
-        default:
-            return nil
-        }
-    }
 }
 
 struct Subcategory: Identifiable, Codable, Hashable {
     let id: UUID
     var name: String
+    var familyRole: FamilyCardRole?
     var isSystem: Bool
+    var isRequired: Bool
+    var isVisible: Bool
     var systemKey: SystemSubcategoryKey?
     var iconName: String
 
-    /// Процент от суммы родительской категории (0...100)
-    var percentage: Double
+    /// Только финансовые карточки имеют цель и правила пополнения.
+    var financeConfiguration: FinanceCardConfiguration?
 
-    /// Минимальный процент для фиксированных подкатегорий (если есть)
-    var fixedMinimumPercentage: Double?
+    /// Определяет, как карточка взаимодействует с деньгами родительской категории.
+    let moneyBehavior: CardMoneyBehavior
 
-    /// Минимальный лимит в деньгах (если есть)
-    var minLimit: Double?
-
-    /// Максимальный лимит в деньгах (если есть)
-    var maxLimit: Double?
-
-    /// Приоритет для распределения (чем больше, тем выше приоритет)
-    var priority: Int
+    /// Валюта информационной карточки. Для остальных используется валюта бюджета.
+    var balanceCurrencyCode: String?
 
     /// Уже потрачено в этой подкатегории
     var spentAmount: Double
@@ -205,19 +180,26 @@ struct Subcategory: Identifiable, Codable, Hashable {
         id: UUID = UUID(),
         name: String,
         isSystem: Bool = false,
+        isRequired: Bool? = nil,
+        isVisible: Bool = true,
         systemKey: SystemSubcategoryKey? = nil,
         iconName: String = SubcategoryIconCatalog.fallbackSymbol,
-        percentage: Double,
-        fixedMinimumPercentage: Double? = nil,
-        minLimit: Double? = nil,
-        maxLimit: Double? = nil,
-        priority: Int = 1,
-        spentAmount: Double = 0
+        financeConfiguration: FinanceCardConfiguration? = nil,
+        moneyBehavior: CardMoneyBehavior = .financeAccount,
+        balanceCurrencyCode: String? = nil,
+        spentAmount: Double = 0,
+        familyRole: FamilyCardRole? = nil
     ) {
         self.id = id
         self.name = name
         self.isSystem = isSystem
-        let resolvedSystemKey = systemKey ?? SystemSubcategoryKey.inferred(from: name, isSystem: isSystem)
+        let resolvedSystemKey = systemKey
+        self.familyRole = systemKey == .children ? familyRole : nil
+        self.isRequired = isRequired ?? Self.defaultRequiredState(
+            isSystem: isSystem,
+            systemKey: resolvedSystemKey
+        )
+        self.isVisible = isVisible
         self.systemKey = resolvedSystemKey
         let normalizedIcon = SubcategoryIconCatalog.normalized(iconName)
         if normalizedIcon == SubcategoryIconCatalog.fallbackSymbol,
@@ -226,73 +208,37 @@ struct Subcategory: Identifiable, Codable, Hashable {
         } else {
             self.iconName = normalizedIcon
         }
-        self.percentage = percentage
-        self.fixedMinimumPercentage = fixedMinimumPercentage
-        self.minLimit = minLimit
-        self.maxLimit = maxLimit
-        self.priority = priority
+        let isCurrencyCard = resolvedSystemKey == .currency
+        self.financeConfiguration = moneyBehavior == .expenseTracker && !isCurrencyCard
+            ? nil : (financeConfiguration ?? resolvedSystemKey.flatMap { SystemCardCatalog.standard.definition(for: $0).financeConfiguration })
+        self.moneyBehavior = isCurrencyCard ? .financeAccount : moneyBehavior
+        self.balanceCurrencyCode = isCurrencyCard
+            ? (balanceCurrencyCode ?? ForeignCurrencyType.usd.rawValue)
+            : balanceCurrencyCode
         self.spentAmount = spentAmount
     }
 
-    enum CodingKeys: String, CodingKey {
-        case id
-        case name
-        case isSystem
-        case systemKey
-        case iconName
-        case percentage
-        case fixedMinimumPercentage
-        case minLimit
-        case maxLimit
-        case priority
-        case spentAmount
-    }
-
-    init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-
-        id = try container.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
-        name = try container.decode(String.self, forKey: .name)
-        isSystem = try container.decodeIfPresent(Bool.self, forKey: .isSystem) ?? false
-        systemKey = try container.decodeIfPresent(SystemSubcategoryKey.self, forKey: .systemKey)
-            ?? SystemSubcategoryKey.inferred(from: name, isSystem: isSystem)
-        percentage = try container.decodeIfPresent(Double.self, forKey: .percentage) ?? 0
-        fixedMinimumPercentage = try container.decodeIfPresent(Double.self, forKey: .fixedMinimumPercentage)
-        minLimit = try container.decodeIfPresent(Double.self, forKey: .minLimit)
-        maxLimit = try container.decodeIfPresent(Double.self, forKey: .maxLimit)
-        priority = try container.decodeIfPresent(Int.self, forKey: .priority) ?? 1
-        spentAmount = try container.decodeIfPresent(Double.self, forKey: .spentAmount) ?? 0
-
-        if let decodedIconName = try container.decodeIfPresent(String.self, forKey: .iconName) {
-            iconName = SubcategoryIconCatalog.normalized(decodedIconName)
-        } else {
-            iconName = SubcategoryIconCatalog.defaultSystemIcon(
-                for: systemKey,
-                fallbackName: name,
-                isSystem: isSystem
-            )
+    private static func defaultRequiredState(
+        isSystem: Bool,
+        systemKey: SystemSubcategoryKey?
+    ) -> Bool {
+        guard isSystem else { return false }
+        guard let systemKey else { return true }
+        let definition = SystemCardCatalog.standard.definition(for: systemKey)
+        if definition.categoryType == .essentials {
+            return systemKey == .housing || systemKey == .food
         }
-    }
-
-    func encode(to encoder: Encoder) throws {
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(id, forKey: .id)
-        try container.encode(name, forKey: .name)
-        try container.encode(isSystem, forKey: .isSystem)
-        try container.encodeIfPresent(systemKey, forKey: .systemKey)
-        try container.encode(iconName, forKey: .iconName)
-        try container.encode(percentage, forKey: .percentage)
-        try container.encodeIfPresent(fixedMinimumPercentage, forKey: .fixedMinimumPercentage)
-        try container.encodeIfPresent(minLimit, forKey: .minLimit)
-        try container.encodeIfPresent(maxLimit, forKey: .maxLimit)
-        try container.encode(priority, forKey: .priority)
-        try container.encode(spentAmount, forKey: .spentAmount)
+        return definition.availability != .recommended
     }
 }
 
 enum SubcategoryIconCatalog {
     static let selectableSymbols: [String] = [
         "house.fill",
+        "book.fill",
+        "books.vertical.fill",
+        "book.closed.fill",
+        "text.book.closed.fill",
         "fork.knife",
         "drop.fill",
         "cart.fill",
@@ -316,8 +262,56 @@ enum SubcategoryIconCatalog {
         "chart.line.uptrend.xyaxis",
         "briefcase.fill",
         "dollarsign.circle.fill",
+        "target",
         "fork.knife.circle.fill",
-        "beach.umbrella.fill"
+        "beach.umbrella.fill",
+        "graduationcap.fill",
+        "pencil",
+        "paintpalette.fill",
+        "theatermasks.fill",
+        "music.note",
+        "headphones",
+        "camera.fill",
+        "photo.fill",
+        "tv.fill",
+        "desktopcomputer",
+        "laptopcomputer",
+        "keyboard.fill",
+        "printer.fill",
+        "building.2.fill",
+        "building.columns.fill",
+        "sofa.fill",
+        "bed.double.fill",
+        "lightbulb.fill",
+        "hammer.fill",
+        "wrench.and.screwdriver.fill",
+        "washer.fill",
+        "tshirt.fill",
+        "gift.fill",
+        "birthday.cake.fill",
+        "pawprint.fill",
+        "leaf.fill",
+        "tree.fill",
+        "figure.walk",
+        "figure.run",
+        "bicycle",
+        "sportscourt.fill",
+        "soccerball",
+        "basketball.fill",
+        "heart.fill",
+        "pills.fill",
+        "stethoscope",
+        "bus.fill",
+        "fuelpump.fill",
+        "suitcase.rolling.fill",
+        "globe.europe.africa.fill",
+        "umbrella.fill",
+        "sun.max.fill",
+        "snowflake",
+        "calendar",
+        "wallet.pass.fill",
+        "ticket.fill",
+        "scissors"
     ]
 
 
@@ -326,26 +320,5 @@ enum SubcategoryIconCatalog {
     static func normalized(_ rawValue: String) -> String {
         let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? fallbackSymbol : trimmed
-    }
-
-    static func defaultSystemIcon(
-        for systemKey: SystemSubcategoryKey?,
-        fallbackName: String? = nil,
-        isSystem: Bool
-    ) -> String {
-        guard isSystem else { return fallbackSymbol }
-        if let systemKey {
-            return systemKey.defaultIconName
-        }
-        guard let fallbackName else { return fallbackSymbol }
-        return SystemSubcategoryKey.inferred(from: fallbackName, isSystem: isSystem)?.defaultIconName ?? fallbackSymbol
-    }
-
-    static func defaultSystemIcon(for subcategoryName: String, isSystem: Bool) -> String {
-        defaultSystemIcon(
-            for: SystemSubcategoryKey.inferred(from: subcategoryName, isSystem: isSystem),
-            fallbackName: subcategoryName,
-            isSystem: isSystem
-        )
     }
 }

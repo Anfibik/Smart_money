@@ -1,196 +1,61 @@
 import SwiftUI
 
 struct AddSubcategorySheetView: View {
+    @ObservedObject var model: AppBudgetViewModel
     let target: AddSubcategoryTarget
-    let currencyCode: String
-    let bankAvailableAmount: Double
-    let freePercent: Double
-    let freeMoney: Double
-    let coverageRequirement: CategoryCoverageRequirement?
-
-    @Binding var subcategoryNameInput: String
-    @Binding var subcategoryPercentInput: String
-    @Binding var subcategoryMinAmountInput: String
-    @Binding var subcategoryMaxAmountInput: String
-    @Binding var subcategoryIconName: String
-
-    let canCreate: Bool
-    let onCreate: () -> Void
-    let onCreateWithAutomaticForcedCoverage: () -> Void
-    let onCreateWithManualForcedCoverage: ([UUID: Double]) -> Void
-    let onCancel: () -> Void
-
-    @FocusState private var isNameFocused: Bool
-    @State private var isCoverageChoicePresented = false
-    @State private var isManualCoveragePresented = false
-
-    private var requestedPercent: Double {
-        nonNegativeValue(from: subcategoryPercentInput)
-    }
+    var onCreated: ((UUID) -> Void)? = nil
+    @Environment(\.dismiss) private var dismiss
+    @State private var name = ""
+    @State private var icon = SubcategoryIconCatalog.fallbackSymbol
+    private var category: SharedExpenseCategoryKind { target.type == .essentials ? .essentials : .wants }
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    Text("Категория: \(target.title)")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-
-                    Text("Свободно: \(formattedPercent(max(0, freePercent)))%")
-                        .font(.subheadline)
-                        .foregroundColor(freePercent > 0 ? .secondary : .red)
-
-                    Text("Свободно денег: \(currency(freeMoney))")
-                        .font(.subheadline)
-                        .foregroundColor(freeMoney > 0 ? .secondary : .red)
-
-                    Text("Из них в свободном капитале: \(currency(bankAvailableAmount))")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-
-                    if let coverageRequirement, requestedMinAmount > 0 {
-                        coverageInfo(requirement: coverageRequirement)
-                    }
-
-                    if freePercent <= 0 {
-                        Text("Лимит 100% исчерпан. Добавление новой карточки недоступно.")
-                            .font(.caption)
-                            .foregroundStyle(.red)
-                    }
-
-                    Text("Пользовательские карточки всегда создаются с низким приоритетом.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-
-                    SubcategoryIconPickerView(selectedIconName: $subcategoryIconName)
-
-                    TextField("Название*", text: $subcategoryNameInput)
-                        .textFieldStyle(.roundedBorder)
-                        .focused($isNameFocused)
-
-                    TextField("Основной процент*", text: $subcategoryPercentInput)
-                        .keyboardType(.decimalPad)
-                        .textFieldStyle(.roundedBorder)
-
-                    if requestedPercent > freePercent, requestedPercent > 0 {
-                        Text("Превышение лимита: доступно не более \(formattedPercent(max(0, freePercent)))%.")
-                            .font(.caption)
-                            .foregroundStyle(.red)
-                    }
-
-                    TextField("Минимальная сумма", text: $subcategoryMinAmountInput)
-                        .keyboardType(.decimalPad)
-                        .textFieldStyle(.roundedBorder)
-
-                    TextField("Максимальная сумма", text: $subcategoryMaxAmountInput)
-                        .keyboardType(.decimalPad)
-                        .textFieldStyle(.roundedBorder)
-
-                    Button("Добавить карточку") {
-                        if let coverageRequirement, coverageRequirement.canCover {
-                            isCoverageChoicePresented = true
-                        } else {
-                            onCreate()
+            Form {
+                let hidden = model.expenseCards(in: category, visible: false)
+                if onCreated == nil && !hidden.isEmpty {
+                    Section(AppLocalization.text("Hidden cards")) {
+                        ForEach(hidden) { card in
+                            Button {
+                                Task {
+                                    do {
+                                        try await model.performSavedAction {
+                                            try model.setExpenseCardVisibility(true, cardID: card.id, in: category)
+                                        }
+                                    } catch { model.showOperationError(error) }
+                                }
+                            } label: { Label(card.localizedName(), systemImage: card.iconName) }
                         }
                     }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(!canCreate)
                 }
-                .padding()
+                if target.allowsCustomCardCreation {
+                    Section(AppLocalization.text("New card")) {
+                        TextField(AppLocalization.text("Name"), text: $name)
+                        SubcategoryIconPickerView(selectedIconName: $icon)
+                        Button(AppLocalization.text("Add a card")) {
+                            Task {
+                                do {
+                                    var createdID: UUID?
+                                    try await model.performSavedAction {
+                                        createdID = try model.addCustomSubcategory(categoryType: target.type, name: name,
+                                            iconName: icon)
+                                    }
+                                    if let createdID { onCreated?(createdID) }
+                                    dismiss()
+                                } catch { model.showOperationError(error) }
+                            }
+                        }.disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                }
             }
-            .navigationTitle("Новая подкатегория")
-            .navigationBarTitleDisplayMode(.inline)
+            .navigationTitle(onCreated != nil ? AppLocalization.text("New card") :
+                (target.allowsCustomCardCreation ? AppLocalization.text("Cards") : AppLocalization.text("Hidden cards")))
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Отмена", action: onCancel)
-                }
-                ToolbarItemGroup(placement: .keyboard) {
-                    Spacer()
-                    Button("Готово") {
-                        isNameFocused = false
-                    }
-                }
-            }
-            .onAppear {
-                if subcategoryIconName.isEmpty {
-                    subcategoryIconName = SubcategoryIconCatalog.selectableSymbols.first ?? SubcategoryIconCatalog.fallbackSymbol
-                }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
-                    isNameFocused = true
-                }
-            }
-            .confirmationDialog("Покрытие внутри категории", isPresented: $isCoverageChoicePresented, titleVisibility: .visible) {
-                Button("Авто") {
-                    onCreateWithAutomaticForcedCoverage()
-                }
-
-                Button("Ручной выбор") {
-                    isManualCoveragePresented = true
-                }
-
-                Button("Отмена", role: .cancel) {}
-            } message: {
-                if let coverageRequirement {
-                    Text("Для минимальной суммы новой карточки нужно дополнительно покрыть \(currency(coverageRequirement.shortageAmount)) из других карточек категории.")
-                }
-            }
-            .sheet(isPresented: $isManualCoveragePresented) {
-                if let coverageRequirement {
-                    ForcedCoverageSheetView(
-                        title: "Ручное покрытие",
-                        subtitle: "Выберите, с каких карточек категории снять деньги для новой карточки.",
-                        currencyCode: currencyCode,
-                        requirement: coverageRequirement,
-                        onConfirm: { allocations in
-                            onCreateWithManualForcedCoverage(allocations)
-                            isManualCoveragePresented = false
-                        },
-                        onCancel: {
-                            isManualCoveragePresented = false
-                        }
-                    )
+                    Button(AppLocalization.text("Back")) { dismiss() }
                 }
             }
         }
-    }
-
-    private func nonNegativeValue(from input: String) -> Double {
-        let normalized = input.replacingOccurrences(of: ",", with: ".")
-        return max(0, Double(normalized) ?? 0)
-    }
-
-    private func formattedPercent(_ value: Double) -> String {
-        String(format: "%.2f", value).replacingOccurrences(of: ".00", with: "")
-    }
-
-    private var requestedMinAmount: Double {
-        nonNegativeValue(from: subcategoryMinAmountInput)
-    }
-
-    private func coverageInfo(requirement: CategoryCoverageRequirement) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Автоматически закроется свободными деньгами категории: \(currency(requirement.automaticCategoryAmount))")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-
-            Text("Автоматически закроется свободным капиталом: \(currency(requirement.bankContributionAmount))")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-
-            if requirement.canCover {
-                Text("Останется покрыть внутри категории: \(currency(requirement.shortageAmount)). Можно выбрать Авто или Ручной режим.")
-                    .font(.caption)
-                    .foregroundStyle(.orange)
-            } else {
-                Text("Новая карточка недоступна: категория не покрывает минимальную сумму даже с заходом в минимумы. Максимум доступно: \(currency(requirement.totalAvailableAmount)).")
-                    .font(.caption)
-                    .foregroundStyle(.red)
-            }
-        }
-    }
-
-    private func currency(_ value: Double) -> String {
-        AppCurrencyFormatter.string(value, currencyCode: currencyCode)
     }
 }
 
@@ -205,14 +70,14 @@ struct SubcategoryIconPickerView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Значок")
+            Text(AppLocalization.text("Card icon"))
                 .font(.subheadline.weight(.semibold))
 
             Button {
                 isPickerPresented = true
             } label: {
                 HStack(spacing: 8) {
-                    Text("Иконка")
+                    Text(AppLocalization.text("Icon"))
                         .font(.body)
 
                     Spacer(minLength: 8)
@@ -225,7 +90,7 @@ struct SubcategoryIconPickerView: View {
                 .padding(.vertical, 10)
                 .background(
                     RoundedRectangle(cornerRadius: 10)
-                        .fill(Color(.systemGray6))
+                        .fill(AppTheme.cardBackground)
                 )
             }
             .buttonStyle(.plain)
@@ -240,7 +105,7 @@ struct SubcategoryIconPickerView: View {
     }
 }
 
-private struct SubcategoryIconPickerSheetView: View {
+struct SubcategoryIconPickerSheetView: View {
     @Binding var selectedIconName: String
     @Binding var isPresented: Bool
 
@@ -260,11 +125,11 @@ private struct SubcategoryIconPickerSheetView: View {
                                 .frame(width: 48, height: 48)
                                 .background(
                                     RoundedRectangle(cornerRadius: 10)
-                                        .fill(selectedIconName == iconName ? Color.accentColor.opacity(0.18) : Color(.systemGray6))
+                                        .fill(selectedIconName == iconName ? AppTheme.accent.opacity(0.18) : AppTheme.cardBackground)
                                 )
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 10)
-                                        .stroke(selectedIconName == iconName ? Color.accentColor : Color.clear, lineWidth: 1)
+                                        .stroke(selectedIconName == iconName ? AppTheme.accent : Color.clear, lineWidth: 1)
                                 )
                         }
                         .buttonStyle(.plain)
@@ -273,151 +138,15 @@ private struct SubcategoryIconPickerSheetView: View {
                 }
                 .padding()
             }
-            .navigationTitle("Выбор иконки")
+            .navigationTitle(AppLocalization.text("Choose an icon"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Закрыть") {
+                    Button(AppLocalization.text("Close")) {
                         isPresented = false
                     }
                 }
             }
         }
-    }
-}
-
-struct ForcedCoverageSheetView: View {
-    let title: String
-    let subtitle: String
-    let currencyCode: String
-    let requirement: CategoryCoverageRequirement
-    let onConfirm: ([UUID: Double]) -> Void
-    let onCancel: () -> Void
-
-    @State private var allocations: [UUID: String] = [:]
-    @FocusState private var focusedCandidateID: UUID?
-
-    var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(subtitle)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-
-                        Text("Нужно покрыть: \(currency(requirement.shortageAmount))")
-                            .font(.headline)
-
-                        Text("Выбрано: \(currency(selectedTotal))")
-                            .font(.subheadline)
-                            .foregroundStyle(isSelectionValid ? AnyShapeStyle(.secondary) : AnyShapeStyle(Color.orange))
-                    }
-                    .padding()
-                    .background(Color(.systemGray6))
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
-
-                    ForEach(requirement.candidates) { candidate in
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack(spacing: 10) {
-                                Image(systemName: candidate.iconName)
-                                    .frame(width: 24)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(candidate.name)
-                                        .font(.subheadline.weight(.medium))
-                                    Text("Доступно: \(currency(candidate.availableAmount))")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                            }
-
-                            TextField(
-                                "Сумма списания",
-                                text: binding(for: candidate)
-                            )
-                            .keyboardType(.decimalPad)
-                            .textFieldStyle(.roundedBorder)
-                            .focused($focusedCandidateID, equals: candidate.id)
-                        }
-                        .padding()
-                        .background(Color(.systemGray6))
-                        .clipShape(RoundedRectangle(cornerRadius: 12))
-                    }
-
-                    if !isSelectionValid {
-                        Text("Суммы должны точно покрывать задачу и не превышать доступное в каждой карточке.")
-                            .font(.caption)
-                            .foregroundStyle(.red)
-                    }
-                }
-                .padding()
-            }
-            .navigationTitle(title)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Отмена", action: onCancel)
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Подтвердить") {
-                        onConfirm(resolvedAllocations)
-                    }
-                    .disabled(!isSelectionValid)
-                }
-                ToolbarItemGroup(placement: .keyboard) {
-                    Spacer()
-                    Button("Готово") {
-                        focusedCandidateID = nil
-                    }
-                }
-            }
-        }
-    }
-
-    private var resolvedAllocations: [UUID: Double] {
-        requirement.candidates.reduce(into: [:]) { partialResult, candidate in
-            let amount = parsedAmount(allocations[candidate.id] ?? "")
-            if amount > 0 {
-                partialResult[candidate.id] = amount
-            }
-        }
-    }
-
-    private var selectedTotal: Double {
-        roundToCents(resolvedAllocations.values.reduce(0, +))
-    }
-
-    private var isSelectionValid: Bool {
-        guard abs(selectedTotal - requirement.shortageAmount) < 0.01 else { return false }
-
-        for candidate in requirement.candidates {
-            let amount = resolvedAllocations[candidate.id] ?? 0
-            if amount > candidate.availableAmount + 0.0001 {
-                return false
-            }
-        }
-
-        return true
-    }
-
-    private func binding(for candidate: CategoryCoverageCandidate) -> Binding<String> {
-        Binding(
-            get: { allocations[candidate.id] ?? "" },
-            set: { allocations[candidate.id] = $0 }
-        )
-    }
-
-    private func parsedAmount(_ input: String) -> Double {
-        let normalized = input.replacingOccurrences(of: ",", with: ".")
-        return max(0, Double(normalized) ?? 0)
-    }
-
-    private func roundToCents(_ value: Double) -> Double {
-        (value * 100).rounded() / 100
-    }
-
-    private func currency(_ value: Double) -> String {
-        AppCurrencyFormatter.string(value, currencyCode: currencyCode)
     }
 }
