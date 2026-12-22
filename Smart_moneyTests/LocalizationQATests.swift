@@ -8,47 +8,74 @@ import XCTest
 @MainActor
 final class LocalizationQATests: XCTestCase {
     func testExpenseCardGridAdaptsToAllTextSizes() {
-        for size in DynamicTypeSize.allCases {
-            let expected = size.isAccessibilitySize ? 1 : (size >= .xxLarge ? 2 : 4)
-            let layout = CategoryCardLayout(for: size)
-            XCTAssertEqual(layout.columnCount, expected)
-            XCTAssertEqual(layout.scale, expected == 4 ? 0.75 : 1)
+        for mode in CategoryDisplayMode.allCases {
+            for size in DynamicTypeSize.allCases {
+                let expected = size.isAccessibilitySize ? 1 : (size >= .xxLarge ? 2 : (mode == .standard ? 3 : 4))
+                let layout = CategoryCardLayout(for: size, mode: mode)
+                XCTAssertEqual(layout.columnCount, expected)
+                XCTAssertEqual(layout.scale, expected == 4 ? 0.75 : 1)
+            }
         }
+        XCTAssertEqual(CategoryCardLayout(for: .large).columnCount, 3)
     }
 
-    func testCompactGridFitsFourEqualCardsOnPhoneWidths() throws {
+    func testDisplayModePersistsIndependentlyOfBudgetAndDefaultsToStandard() throws {
+        let suite = "CategoryDisplayModeTests-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let preference = AppStorage(wrappedValue: CategoryDisplayMode.standard,
+                                    CategoryDisplayMode.storageKey, store: defaults)
+        XCTAssertEqual(preference.wrappedValue, .standard)
+        for mode in CategoryDisplayMode.allCases {
+            preference.wrappedValue = mode
+            let reloaded = AppStorage(wrappedValue: CategoryDisplayMode.standard,
+                                     CategoryDisplayMode.storageKey, store: defaults)
+            XCTAssertEqual(reloaded.wrappedValue, mode)
+            XCTAssertEqual(defaults.string(forKey: CategoryDisplayMode.storageKey), mode.rawValue)
+        }
+        defaults.set("unknown", forKey: CategoryDisplayMode.storageKey)
+        let invalid = AppStorage(wrappedValue: CategoryDisplayMode.standard,
+                                CategoryDisplayMode.storageKey, store: defaults)
+        XCTAssertEqual(invalid.wrappedValue, .standard)
+    }
+
+    func testBothDisplayModesFitEqualCardsOnPhoneWidths() throws {
         let model = try fixture()
         let before = model.state
-        for category in model.distribution.categoryAllocations {
-            let order = model.orderedCardIDs(in: category.type)
-            let visibleIDs = Set(category.subcategoryAllocations.filter(\.isVisible).map(\.id))
-            let visibleOrder = order.filter { visibleIDs.contains($0) }
-            XCTAssertGreaterThanOrEqual(visibleOrder.count, 4)
-            for width: CGFloat in [320, 390] {
-                let root = CategoryExpandedContentView(category: category, currencyCode: "UAH",
-                    showsAddSubcategoryButton: true, canAddSubcategory: true,
-                    onSubcategoryTap: { _ in }, orderedCardIDs: order,
-                    onMoveCard: { _, _ in false }, onAddTap: {})
-                    .padding(.horizontal, 16)
-                    .environment(\.dynamicTypeSize, .large)
-                try inspect(root, size: CGSize(width: width, height: 460)) { view in
-                    let surfaces = descendants(of: view)
-                    let frames = try visibleOrder.prefix(5).map { id in
-                        let surface = try XCTUnwrap(surfaces.first {
-                            $0.accessibilityIdentifier == "category.card.\(id.uuidString)"
-                        })
-                        return surface.convert(surface.bounds, to: view)
-                    }
-                    let first = try XCTUnwrap(frames.first)
-                    for (column, frame) in frames.prefix(4).enumerated() {
-                        XCTAssertEqual(frame.width, (width - 52 - 18) / 4, accuracy: 1)
-                        XCTAssertEqual(frame.height, 82.5, accuracy: 1)
-                        XCTAssertEqual(frame.minY, first.minY, accuracy: 1)
-                        XCTAssertEqual(frame.minX, first.minX + CGFloat(column) * (first.width + 6), accuracy: 1)
-                    }
-                    if frames.count == 5 {
-                        XCTAssertEqual(frames[4].minX, first.minX, accuracy: 1)
-                        XCTAssertEqual(frames[4].minY, first.maxY + 6, accuracy: 1)
+        for mode in CategoryDisplayMode.allCases {
+            let layout = CategoryCardLayout(for: .large, mode: mode)
+            for category in model.distribution.categoryAllocations {
+                let order = model.orderedCardIDs(in: category.type)
+                let visibleIDs = Set(category.subcategoryAllocations.filter(\.isVisible).map(\.id))
+                let visibleOrder = order.filter { visibleIDs.contains($0) }
+                XCTAssertGreaterThanOrEqual(visibleOrder.count, 4)
+                for width: CGFloat in [320, 390] {
+                    let root = CategoryExpandedContentView(category: category, currencyCode: "UAH",
+                        showsAddSubcategoryButton: true, canAddSubcategory: true,
+                        onSubcategoryTap: { _ in }, orderedCardIDs: order,
+                        onMoveCard: { _, _ in false }, onAddTap: {})
+                        .padding(.horizontal, 16)
+                        .environment(\.dynamicTypeSize, .large)
+                        .environment(\.categoryDisplayMode, mode)
+                    try inspect(root, size: CGSize(width: width, height: 460)) { view in
+                        let surfaces = descendants(of: view)
+                        let frames = try visibleOrder.prefix(5).map { id in
+                            let surface = try XCTUnwrap(surfaces.first {
+                                $0.accessibilityIdentifier == "category.card.\(id.uuidString)"
+                            })
+                            return surface.convert(surface.bounds, to: view)
+                        }
+                        let first = try XCTUnwrap(frames.first)
+                        for (column, frame) in frames.prefix(layout.columnCount).enumerated() {
+                            XCTAssertEqual(frame.width, (width - 52 - CGFloat(layout.columnCount - 1) * layout.spacing) / CGFloat(layout.columnCount), accuracy: 1)
+                            XCTAssertEqual(frame.height, 110 * layout.scale, accuracy: 1)
+                            XCTAssertEqual(frame.minY, first.minY, accuracy: 1)
+                            XCTAssertEqual(frame.minX, first.minX + CGFloat(column) * (first.width + layout.spacing), accuracy: 1)
+                        }
+                        if frames.count > layout.columnCount {
+                            XCTAssertEqual(frames[layout.columnCount].minX, first.minX, accuracy: 1)
+                            XCTAssertEqual(frames[layout.columnCount].minY, first.maxY + layout.spacing, accuracy: 1)
+                        }
                     }
                 }
             }
@@ -84,6 +111,20 @@ final class LocalizationQATests: XCTestCase {
         }
     }
 
+    func testMenuViewOptionsRenderAboveResetAtNarrowWidth() throws {
+        for mode in CategoryDisplayMode.allCases {
+            let root = SideMenuDrawerView(items: [
+                SideMenuItemDescriptor(id: "history", title: AppLocalization.text("History"), systemImage: "clock"),
+                SideMenuItemDescriptor(id: "statistics", title: AppLocalization.text("Statistics"), systemImage: "chart.bar"),
+                SideMenuItemDescriptor(id: "language", title: AppLocalization.text("App language"), systemImage: "globe"),
+                SideMenuItemDescriptor(id: "privacy", title: AppLocalization.text("Privacy policy"), systemImage: "hand.raised")
+            ], displayMode: .constant(mode), onSelectItem: { _ in }, onReset: {})
+            try render(root, name: "menu-view-" + mode.rawValue, size: CGSize(width: 160, height: 600))
+            try render(root, name: "menu-view-large-text-" + mode.rawValue,
+                       size: CGSize(width: 160, height: 600), dynamicType: .accessibility2)
+        }
+    }
+
     func testLongCardNamesCurrencyAndMonthsRenderAtLargeTextSizes() throws {
         let model = try fixture()
         let category = try XCTUnwrap(model.distribution.categoryAllocations.first { $0.type == .essentials })
@@ -99,7 +140,7 @@ final class LocalizationQATests: XCTestCase {
                         .padding(.horizontal, 16)
                     AmountEntryCardView(amountInput: .constant("12345"), currencyCode: "UAH")
                         .padding(.horizontal, 16)
-                    let layout = CategoryCardLayout(for: size)
+                    let layout = CategoryCardLayout(for: size, mode: .compact)
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: layout.spacing),
                                              count: layout.columnCount), spacing: layout.spacing) {
                         ForEach(Array(cards)) { card in
@@ -108,7 +149,7 @@ final class LocalizationQATests: XCTestCase {
                         }
                     }.padding(.horizontal, 26)
                 }
-            }
+            }.environment(\.categoryDisplayMode, .compact)
             try render(root, name: "long-labels-\(size)", size: CGSize(width: 320, height: 760), dynamicType: size)
         }
         XCTAssertEqual(model.state, before, "Layout changes must not alter balances, visibility or card order")
@@ -188,6 +229,13 @@ final class LocalizationQATests: XCTestCase {
                 CategoryAccordionView(financeViewModel: model, distribution: distribution, currencyCode: "UAH",
                                       expandedCategoryIDs: .constant([essentials.id, finance.id])).padding(16)
             }, name: "expense-cards-" + name, size: size, dynamicType: dynamicType)
+            if !dynamicType.isAccessibilitySize {
+                try render(ScrollView {
+                    CategoryAccordionView(financeViewModel: model, distribution: distribution, currencyCode: "UAH",
+                                          expandedCategoryIDs: .constant([essentials.id, finance.id])).padding(16)
+                }.environment(\.categoryDisplayMode, .compact),
+                    name: "expense-cards-compact-mode-" + name, size: size, dynamicType: dynamicType)
+            }
             try render(FinanceAccountSheetView(viewModel: model, accountID: goal.id),
                        name: "goal-" + name, size: size, dynamicType: dynamicType)
             try render(NavigationStack { HistoryAndStatisticsView(budgetViewModel: model) },
@@ -203,7 +251,65 @@ final class LocalizationQATests: XCTestCase {
             SideMenuItemDescriptor(id: "statistics", title: AppLocalization.text("Statistics"), systemImage: "chart.bar"),
             SideMenuItemDescriptor(id: "language", title: AppLocalization.text("App language"), systemImage: "globe"),
             SideMenuItemDescriptor(id: "privacy", title: AppLocalization.text("Privacy policy"), systemImage: "hand.raised")
-        ], onSelectItem: { _ in }, onReset: {}), name: "menu", size: CGSize(width: 160, height: 760))
+        ], displayMode: .constant(.standard), onSelectItem: { _ in }, onReset: {}), name: "menu", size: CGSize(width: 160, height: 760))
+    }
+
+    func testDashboardArchiveScreens() throws {
+        let model = try fixture()
+        let next = try XCTUnwrap(Calendar.current.date(byAdding: .month, value: 1, to: Date()))
+        try model.rolloverIfNeeded(to: BudgetPeriod(date: next))
+        let state = try XCTUnwrap(model.state)
+        let snapshot = try XCTUnwrap(state.monthlySnapshots.last)
+        let details = try XCTUnwrap(snapshot.details)
+        let allocations = AppBudgetPresentationAdapter.distribution(details: details, income: snapshot.incomeAmount)
+        let ids = Set(allocations.categoryAllocations.filter { $0.type != .wants }.map(\.id))
+        let size = CGSize(width: 390, height: 844)
+        let archive = ArchivedMonthView(snapshot: snapshot, history: state.history, expandedCategoryIDs: .constant(ids))
+        try render(ScrollView { archive.padding(16) }.environment(\.categoryDisplayMode, .compact),
+                   name: "archived-cards", size: size)
+        let food = try XCTUnwrap(allocations.categoryAllocations.first?.subcategoryAllocations.first { $0.systemKey == .food })
+        let rows = CardHistoryService().archivedRows(from: state.history, cardID: food.id, snapshot: snapshot)
+        XCTAssertFalse(rows.isEmpty)
+        let card = ArchivedCardHistoryView(card: food, period: snapshot.period, currencyCode: details.currencyCode,
+                                           exchangeRate: nil, rows: rows)
+        try render(card, name: "archived-card-history", size: size)
+        try inspect(card, size: size) { view in
+            XCTAssertFalse(descendants(of: view).contains { $0 is UITextField })
+        }
+        let legacy = BudgetMonthlySnapshot(period: snapshot.period, openingAmount: 10, incomeAmount: 0,
+                                           expenseAmount: 0, closingAmount: 10)
+        try render(ArchivedMonthView(snapshot: legacy, history: state.history, expandedCategoryIDs: .constant(ids)),
+                   name: "archive-summary-only", size: CGSize(width: 320, height: 150))
+        XCTAssertEqual(state, model.state)
+    }
+
+    func testSavingsExpensePickerLayouts() throws {
+        let model = try fixture()
+        let savings = try XCTUnwrap(model.state?.finance.accounts.first { $0.kind == .savings })
+        try model.performFinanceOperation(.depositSavings(accountID: savings.id, amount: 20_000),
+                                          for: BudgetPeriod(date: Date()))
+        let state = try XCTUnwrap(model.state)
+        for mode in CategoryDisplayMode.allCases {
+            let picker = SavingsExpenseSheetView(model: model, savingsID: savings.id, amount: 20_000) { XCTFail() }
+            try render(picker.environment(\.categoryDisplayMode, mode),
+                       name: "savings-expense-" + mode.rawValue, size: CGSize(width: 320, height: 680))
+        }
+        XCTAssertEqual(model.state, state)
+    }
+
+    func testCurrencyBalanceAndRateScreens() throws {
+        let model = try fixture()
+        let state = try XCTUnwrap(model.state)
+        var account = try XCTUnwrap(state.finance.foreignCurrencyAccounts.first)
+        try render(DashboardMonthSummaryView(timeline: DashboardMonthTimeline(state: state),
+                       currencyCode: state.currencyCode, isExpanded: .constant(true), selectedPeriod: .constant(nil)),
+                   name: "currency-dashboard", size: CGSize(width: 180, height: 270))
+        try render(ExchangeRateEditor(model: model, account: account, currency: .usd),
+                   name: "exchange-rate", size: CGSize(width: 320, height: 640))
+        account.exchangeRate = nil
+        try render(ExchangeRateEditor(model: model, account: account, currency: .usd, required: true),
+                   name: "exchange-rate-required", size: CGSize(width: 320, height: 640))
+        XCTAssertEqual(model.state, state)
     }
 
     func testOnboardingUsesNativeKeyboardTypes() throws {
@@ -242,7 +348,7 @@ final class LocalizationQATests: XCTestCase {
             housingCost: 35_000, hasCar: true, hasPartner: true, childrenCount: 1, petsCount: 1,
             strategy: .balance, selectedRecommendationKeys: SystemCardCatalog.standard.recommendedDefinitions(for: .wants).map(\.systemKey),
             goals: [StartGoalInput(name: "Family trip — Сімейна подорож — Семейное путешествие", targetAmount: 1_234_567.89)],
-            foreignCurrency: .usd, foreignCurrencyAmount: 1_234.56)
+            foreignCurrency: .usd, foreignCurrencyAmount: 1_234.56, foreignExchangeRate: 42.5)
         let model = AppBudgetViewModel(store: BudgetTestStore(state: nil))
         let period = BudgetPeriod(date: Date())
         try model.completeOnboarding(StartOnboardingBuilder().buildPreview(input: input), for: period)

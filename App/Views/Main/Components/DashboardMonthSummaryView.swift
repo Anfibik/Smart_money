@@ -6,6 +6,7 @@ struct DashboardMonthSummaryView: View {
     @Binding var isExpanded: Bool
     @Binding var selectedPeriod: BudgetPeriod?
     @ScaledMetric(relativeTo: .caption) private var pageHeight = 147.0
+    @ScaledMetric(relativeTo: .caption) private var holdingHeight = 21.0
 
     private var selection: Binding<BudgetPeriod> {
         Binding(
@@ -34,7 +35,7 @@ struct DashboardMonthSummaryView: View {
                     }
                 }
                 .tabViewStyle(.page(indexDisplayMode: .never))
-                .frame(height: pageHeight)
+                .frame(height: pageHeight + holdingHeight * CGFloat(timeline.summaries.map { $0.foreignHoldings.count }.max() ?? 0))
                 .accessibilityIdentifier("dashboard.monthPager")
             } else {
                 balanceButton(timeline.currentSummary)
@@ -49,19 +50,21 @@ struct DashboardMonthSummaryView: View {
 
             monthHeader(for: summary.period)
 
-            monthlyAmount(
-                AppLocalization.format("Opening balance: %@", amount(summary.openingAmount)),
-                color: summary.openingAmount < -0.005
-                    ? AppTheme.negative : AppTheme.secondaryText
-            )
-            monthlyAmount(
-                AppLocalization.format("Income: + %@", amount(summary.incomeAmount)),
-                color: AppTheme.positive
-            )
-            monthlyAmount(
-                AppLocalization.format("Expenses: - %@", amount(summary.expenseAmount)),
-                color: AppTheme.warning
-            )
+            Grid(alignment: .leading, horizontalSpacing: 4, verticalSpacing: 4) {
+                monthlyAmount(AppLocalization.text("Opening balance"), amount(summary.openingAmount),
+                              color: summary.openingAmount < -0.005 ? AppTheme.negative : AppTheme.secondaryText)
+                monthlyAmount(AppLocalization.text("Income"), amount(summary.incomeAmount), color: AppTheme.positive)
+                monthlyAmount(AppLocalization.text("Dashboard expenses"), amount(summary.expenseAmount), color: AppTheme.warning)
+                ForEach(summary.foreignHoldings) { holding in
+                    monthlyAmount(AppLocalization.text("Currency"),
+                                  AppCurrencyFormatter.string(holding.amount, currencyCode: holding.currencyCode),
+                                  color: AppTheme.accent)
+                }
+            }
+            .font(.system(size: 13, weight: .semibold))
+            .monospacedDigit()
+            .lineLimit(1)
+            .minimumScaleFactor(0.6)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .padding(.horizontal, 2)
@@ -160,13 +163,14 @@ struct DashboardMonthSummaryView: View {
         }
     }
 
-    private func monthlyAmount(_ value: String, color: Color) -> some View {
-        Text(value)
-            .font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(color)
-            .monospacedDigit()
-            .lineLimit(1)
-            .minimumScaleFactor(0.6)
+    private func monthlyAmount(_ label: String, _ value: String, color: Color) -> some View {
+        GridRow(alignment: .firstTextBaseline) {
+            Text(label + ":")
+                .gridColumnAlignment(.trailing)
+            Text(value)
+        }
+        .foregroundStyle(color)
+        .accessibilityElement(children: .combine)
     }
 
     private func amount(_ value: Double) -> String {

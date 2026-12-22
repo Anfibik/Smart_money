@@ -44,6 +44,7 @@ struct FinanceAccountState: Identifiable, Codable, Hashable {
     var balanceAmount: Double
     var targetAmount: Double?
     var currencyCode: String?
+    var exchangeRate: Double?
     var fundingRule: FinanceFundingRule
 
     init(
@@ -55,6 +56,7 @@ struct FinanceAccountState: Identifiable, Codable, Hashable {
         balanceAmount: Double = 0,
         targetAmount: Double? = nil,
         currencyCode: String? = nil,
+        exchangeRate: Double? = nil,
         fundingRule: FinanceFundingRule? = nil
     ) {
         self.id = id
@@ -73,6 +75,7 @@ struct FinanceAccountState: Identifiable, Codable, Hashable {
         self.currencyCode = kind.usesForeignCurrency
             ? CoreBudgetValue.currencyCode(currencyCode ?? "USD", fallback: "USD")
             : nil
+        self.exchangeRate = kind.usesForeignCurrency ? exchangeRate : nil
         self.fundingRule = fundingRule ?? FinanceFundingRule()
     }
 
@@ -106,6 +109,10 @@ struct FinanceBudgetState: Codable, Hashable {
 
     var foreignCurrencyAccounts: [FinanceAccountState] {
         accounts.filter { $0.kind.usesForeignCurrency }
+    }
+
+    var foreignHoldings: [ForeignHolding] {
+        accounts.compactMap(ForeignHolding.init)
     }
 
     func domesticBalanceAmount(baseCurrencyCode: String) -> Double {

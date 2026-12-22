@@ -24,13 +24,19 @@ enum AppBudgetPresentationAdapter {
             )
         }
 
-        let budgets = state.periodCategoryBudgetAmounts
-        return BudgetDistribution(
-            income: state.periodIncomeAmount,
+        return distribution(details: BudgetMonthDetails(state: state), income: state.periodIncomeAmount,
+                            financeCategoryID: financeCategoryID)
+    }
+
+    static func distribution(details: BudgetMonthDetails, income: Double, financeCategoryID: UUID? = nil) -> BudgetDistribution {
+        BudgetDistribution(
+            income: income,
             categoryAllocations: [
-                sharedAllocation(state.essentials, type: .essentials, budgetAmount: budgets[.essentials, default: 0]),
-                sharedAllocation(state.wants, type: .wants, budgetAmount: budgets[.wants, default: 0]),
-                financeAllocation(state.finance, state: state, categoryID: financeCategoryID)
+                sharedAllocation(details.essentials, type: .essentials, budgetAmount: details.budgets[.essentials, default: 0],
+                                 savingsFunded: details.fromSavings[.essentials, default: 0]),
+                sharedAllocation(details.wants, type: .wants, budgetAmount: details.budgets[.wants, default: 0],
+                                 savingsFunded: details.fromSavings[.wants, default: 0]),
+                financeAllocation(details, categoryID: financeCategoryID)
             ]
         )
     }
@@ -74,7 +80,7 @@ enum AppBudgetPresentationAdapter {
                 )
             },
             affectsStatistics: presentation.affectsStatistics,
-            hasInternalMovements: (operation.kind == .expense
+            hasInternalMovements: operation.savingsSourceID != nil || (operation.kind == .expense
                 && (entry.undoDelta.essentialsPeriodCoverageAmount != nil || entry.undoDelta.wantsPeriodCoverageAmount != nil))
                 || (operation.kind == .financeExpense && entry.undoDelta.financeBalanceAmounts.contains {
                 $0.id != operation.accountID
@@ -174,7 +180,8 @@ enum AppBudgetPresentationAdapter {
     private static func sharedAllocation(
         _ category: SharedCategoryBudgetState,
         type: ExpenseCategoryType,
-        budgetAmount: Double
+        budgetAmount: Double,
+        savingsFunded: Double
     ) -> CategoryAllocation {
         let cards = category.cards.filter { !$0.isArchived }.map { card in
             SubcategoryAllocation(
@@ -207,16 +214,17 @@ enum AppBudgetPresentationAdapter {
             monthlyIncomeAmount: money(category.periodIncomeAmount),
             monthlyExpenseAmount: money(category.periodSpentAmount),
             subcategoryAllocations: cards,
-            housingPlannedAmount: category.housingPlannedAmount
+            housingPlannedAmount: category.housingPlannedAmount,
+            savingsFundedExpenseAmount: money(savingsFunded)
         )
     }
 
     private static func financeAllocation(
-        _ finance: FinanceBudgetState,
-        state: AppBudgetState,
+        _ details: BudgetMonthDetails,
         categoryID: UUID?
     ) -> CategoryAllocation {
-        let expensesByAccount = currentFinanceExpensesByAccount(state)
+        let finance = details.finance
+        let expensesByAccount = details.financeExpenses
         let cards = finance.accounts.map { account in
             let expense = expensesByAccount[account.id, default: 0]
             return SubcategoryAllocation(
@@ -237,7 +245,7 @@ enum AppBudgetPresentationAdapter {
             )
         }
         let expense = expensesByAccount.values.reduce(0, +)
-        let remaining = finance.domesticBalanceAmount(baseCurrencyCode: state.currencyCode)
+        let remaining = finance.domesticBalanceAmount(baseCurrencyCode: details.currencyCode)
         return CategoryAllocation(
             id: categoryID ?? stableFinanceCategoryID,
             type: .savings,
@@ -248,35 +256,10 @@ enum AppBudgetPresentationAdapter {
             spentAmount: money(expense),
             remainingAmount: money(remaining),
             monthlyOpeningAmount: 0,
-            monthlyIncomeAmount: financeIncome(in: state),
+            monthlyIncomeAmount: details.financeIncome,
             monthlyExpenseAmount: money(expense),
             subcategoryAllocations: cards
         )
-    }
-
-    private static func currentFinanceExpensesByAccount(
-        _ state: AppBudgetState
-    ) -> [UUID: Double] {
-        state.history.reduce(into: [:]) { result, entry in
-            guard entry.operation.kind == .financeExpense,
-                  let accountID = entry.operation.accountID,
-                  BudgetPeriod(date: entry.createdAt) == state.period else { return }
-            result[accountID, default: 0] += entry.operation.amount
-        }
-    }
-
-    private static func financeIncome(in state: AppBudgetState) -> Double {
-        let initial = state.initialIncome.flatMap { income in
-            BudgetPeriod(date: income.createdAt) == state.period
-                ? income.allocations.first(where: { $0.category == .finance })?.amount : nil
-        } ?? 0
-        return state.history.reduce(initial) { total, entry in
-            guard entry.operation.kind == .income,
-                  BudgetPeriod(date: entry.createdAt) == state.period else { return total }
-            let amount = entry.operation.incomeCategoryAllocations?
-                .first(where: { $0.category == .finance })?.amount ?? 0
-            return total + amount
-        }
     }
 
     /// System titles follow the selected language even in older journals.
@@ -288,10 +271,7 @@ enum AppBudgetPresentationAdapter {
         case .income:
             return AppLocalization.text("Income", language: language)
         case .expense:
-            if let card = state?.essentials.cards.first(where: { $0.id == operation.cardID })
-                ?? state?.wants.cards.first(where: { $0.id == operation.cardID }), card.kind != .custom {
-                return card.localizedName(language: language)
-            }
+            return operation.expenseTitle(in: state, language: language)
         case .emergencyFundDeposit, .emergencyFundWithdrawal:
             return SystemSubcategoryKey.emergencyFund.localizedName(language: language)
         case .currencyDeposit, .currencyWithdrawal, .currencySale:
@@ -328,7 +308,7 @@ enum AppBudgetPresentationAdapter {
             return (
                 .expense,
                 operation.category == .essentials ? .essentials : .wants,
-                nil,
+                operation.savingsSourceID == nil ? nil : AppLocalization.text("From savings", language: language),
                 true
             )
         case .financeExpense:

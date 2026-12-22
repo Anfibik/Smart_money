@@ -211,7 +211,8 @@ final class CurrentOnboardingBuilderTests: XCTestCase {
             petsCount: 1,
             strategy: .stability,
             selectedRecommendationKeys: [.currency],
-            foreignCurrencyAmount: 1_234.56
+            foreignCurrencyAmount: 1_234.56,
+            foreignExchangeRate: 42.5
         )
 
         let preview = builder.buildPreview(input: input)

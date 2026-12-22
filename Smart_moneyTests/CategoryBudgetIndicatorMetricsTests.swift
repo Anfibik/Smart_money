@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 @testable import Smart_money
 
@@ -15,9 +16,25 @@ final class CategoryHeaderPresentationTests: XCTestCase {
                     category: category, currencyCode: state.currencyCode,
                     isExpanded: false, isInteractive: true, onTap: {}
                 )
-                XCTAssertEqual(header.remainingTitle, AppLocalization.text(amount < 0 ? "Over limit" : "Remaining"))
+                XCTAssertEqual(header.remainingTitle, AppLocalization.text(amount < 0 ? "Over limit" : "Available"))
             }
         }
+    }
+
+    func testHeaderReservesFullWidthForLargeAmountsBeforeShrinkingIndicator() {
+        let amount = "−99 000 000,00 ₴" as NSString
+        let widths = [12.0, 14.0].map { size in
+            amount.size(withAttributes: [.font: UIFont.monospacedDigitSystemFont(ofSize: size, weight: .semibold)]).width
+        }
+        let layout = CategoryHeaderRowLayout(kind: .amounts)
+        let availableWidth: CGFloat = 320 - 32 - 24
+        let columns = layout.columnWidths(totalWidth: availableWidth, idealWidths: [widths[0], 96, widths[1]])
+        let smallAmounts = layout.columnWidths(totalWidth: availableWidth, idealWidths: [40, 96, 40])
+        XCTAssertGreaterThan(columns[0], widths[0])
+        XCTAssertGreaterThan(columns[2], widths[1])
+        XCTAssertEqual(smallAmounts[0], smallAmounts[2])
+        XCTAssertGreaterThanOrEqual(columns[1], 12)
+        XCTAssertLessThan(columns[1], min(96, smallAmounts[1]))
     }
 
     func testOverLimitTitleIsLocalizedInAllSupportedLanguages() {
@@ -26,19 +43,7 @@ final class CategoryHeaderPresentationTests: XCTestCase {
         XCTAssertEqual(AppLocalization.text("Over limit", language: .english), "Over limit")
     }
 
-    func testSummaryRevealKeepsItsClipBoundaryWithinContentDuringSpringAnimation() {
-        for height in [0.0, 36, 64] {
-            for progress in [-0.1, 0, 0.25, 0.5, 0.75, 1, 1.1] {
-                let layout = CategorySummaryRevealLayout(progress: progress)
-                let visibleHeight = layout.revealedHeight(for: height)
-                XCTAssertEqual(visibleHeight, height * min(1, max(0, progress)), accuracy: 0.001)
-                XCTAssertGreaterThanOrEqual(visibleHeight, 0)
-                XCTAssertLessThanOrEqual(visibleHeight, height)
-            }
-        }
-    }
-
-    func testBudgetNumbersAppearOnlyInCollapsedExpenseCategories() {
+    func testRemainingAndSpendingAppearInBothStatesOfExpenseCategories() {
         let state = makeTestBudgetState()
         let categories = AppBudgetPresentationAdapter.distribution(from: state).categoryAllocations
         for category in categories {
@@ -47,7 +52,7 @@ final class CategoryHeaderPresentationTests: XCTestCase {
                     category: category, currencyCode: state.currencyCode,
                     isExpanded: isExpanded, isInteractive: true, onTap: {}
                 )
-                XCTAssertEqual(header.showsBudgetSummary, category.type != .savings && !isExpanded)
+                XCTAssertEqual(header.showsBudgetSummary, category.type != .savings)
             }
         }
     }

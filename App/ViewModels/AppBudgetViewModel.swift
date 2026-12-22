@@ -42,8 +42,8 @@ final class AppBudgetViewModel: ObservableObject {
             } catch {
                 if operationError == nil { showOperationError(error) }
             }
-            let nextDay = Calendar.current.dateInterval(of: .day, for: date)?.end
-            let delay = min(60, max(1, nextDay?.timeIntervalSince(date) ?? 60))
+            let nextMinute = Calendar.current.dateInterval(of: .minute, for: date)?.end
+            let delay = min(60, max(0.1, nextMinute?.timeIntervalSince(now()) ?? 60))
             do { try await sleep(delay) } catch { return }
         }
     }
@@ -52,7 +52,8 @@ final class AppBudgetViewModel: ObservableObject {
     /// monetary operation. A skipped/failed check is retried by the monitor.
     func refreshReportingMonth(now: Date = Date()) async throws {
         let period = BudgetPeriod(date: now)
-        guard let state, state.period.isBefore(period), !isSaving, loadStatus != .resetIncomplete else { return }
+        guard let state, !period.isBefore(state.period), !isSaving, loadStatus != .resetIncomplete,
+              state.period.isBefore(period) || nextDue(in: state, through: now) != nil else { return }
         try await performSavedAction(now: now) {
             try rolloverIfNeeded(to: period)
         }
@@ -69,9 +70,17 @@ final class AppBudgetViewModel: ObservableObject {
         let backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "Сохранение бюджета")
         defer { if backgroundTask != .invalid { UIApplication.shared.endBackgroundTask(backgroundTask) } }
         isSaving = true
-        isPreparingAction = true
         preparedState = nil
         defer { isSaving = false; isPreparingAction = false; preparedState = nil }
+        // Close the month before even a non-monetary edit can change its cards.
+        let period = BudgetPeriod(date: now)
+        if var updated = state, updated.period.isBefore(period) || nextDue(in: updated, through: now) != nil {
+            try processScheduledExpenses(through: now, in: &updated)
+            engine.rolloverIfNeeded(to: period, in: &updated)
+            guard await store.saveAsync(updated) else { throw AppBudgetViewModelError.saveFailed }
+            state = updated
+        }
+        isPreparingAction = true
         try action()
         isPreparingAction = false
         guard let updated = preparedState else { return }
@@ -91,6 +100,8 @@ final class AppBudgetViewModel: ObservableObject {
                                                     AppCurrencyFormatter.numberString(BudgetInputLimit.maximumAmount))
         case FinanceEngineError.targetExceeded:
             operationError = AppLocalization.text("The amount exceeds what is needed to reach the selected goal.")
+        case FinanceEngineError.insufficientFunds:
+            operationError = AppLocalization.text("You cannot withdraw more than the card’s current balance.")
         case AppBudgetViewModelError.operationInProgress:
             operationError = AppLocalization.text("Wait for the previous transaction to be saved.")
         case AppBudgetViewModelError.resetFailed:
@@ -257,6 +268,16 @@ final class AppBudgetViewModel: ObservableObject {
         guard var updatedState = state else {
             throw AppBudgetViewModelError.budgetNotLoaded
         }
+        let result = try recordExpense(category: category, cardID: cardID, amount: amount,
+                                       for: period, createdAt: createdAt, scheduled: false, in: &updatedState)
+        try commit(updatedState)
+        return result
+    }
+
+    @discardableResult
+    private func recordExpense(category: SharedExpenseCategoryKind, cardID: UUID, amount: Double,
+                               for period: BudgetPeriod, createdAt: Date, scheduled: Bool,
+                               in updatedState: inout AppBudgetState) throws -> ExpenseRegistrationResult {
         guard !period.isBefore(updatedState.period) else { throw CoreBudgetEngineError.dateBeforeBudgetPeriod }
         engine.rolloverIfNeeded(to: period, in: &updatedState)
         let before = updatedState
@@ -265,6 +286,7 @@ final class AppBudgetViewModel: ObservableObject {
             cardID: cardID,
             amount: amount,
             for: period,
+            scheduled: scheduled,
             in: &updatedState
         )
         let categoryState = category == .essentials
@@ -287,8 +309,65 @@ final class AppBudgetViewModel: ObservableObject {
             before: before,
             after: &updatedState
         )
-        try commit(updatedState)
         return result
+    }
+
+    private func nextDue(in state: AppBudgetState, through now: Date) -> (index: Int, date: Date)? {
+        var earliest: (index: Int, date: Date)?
+        for (index, schedule) in state.scheduledExpenses.enumerated() where !schedule.isPaused {
+            guard let date = schedule.nextDate(), date <= now,
+                  date < (earliest?.date ?? .distantFuture) else { continue }
+            earliest = (index, date)
+        }
+        return earliest
+    }
+
+    private func processScheduledExpenses(through now: Date, in updated: inout AppBudgetState) throws {
+        while let due = nextDue(in: updated, through: now) {
+            let item = updated.scheduledExpenses[due.index]
+            guard let category = updated.sharedCategories.first(where: {
+                $0.cards.contains { $0.id == item.cardID }
+            }) else { throw CoreBudgetEngineError.cardNotFound }
+            try recordExpense(category: category.kind, cardID: item.cardID, amount: item.amount,
+                              for: BudgetPeriod(date: due.date), createdAt: due.date, scheduled: true, in: &updated)
+            if let next = item.following() {
+                updated.scheduledExpenses[due.index] = next
+            } else {
+                updated.scheduledExpenses.remove(at: due.index)
+            }
+        }
+    }
+
+    func schedules(for cardID: UUID) -> [ScheduledExpense] {
+        (state?.scheduledExpenses ?? []).filter { $0.cardID == cardID }
+            .sorted { ($0.nextDate() ?? .distantFuture) < ($1.nextDate() ?? .distantFuture) }
+    }
+
+    func saveSchedule(_ item: ScheduledExpense, replacing original: ScheduledExpense? = nil,
+                      now: Date = Date()) throws {
+        guard var updated = state else { throw AppBudgetViewModelError.budgetNotLoaded }
+        guard item.isValid, ScheduledExpense.selectableHours(for: original).contains(item.hour),
+              !item.isPaused, let date = item.nextDate(), date > now,
+              !BudgetPeriod(date: date).isBefore(updated.period),
+              updated.sharedCategories.flatMap(\.cards).contains(where: { $0.id == item.cardID && $0.isVisible })
+        else { throw CoreBudgetEngineError.invalidState }
+        if let original {
+            guard let index = updated.scheduledExpenses.firstIndex(of: original),
+                  original.id == item.id, original.cardID == item.cardID else { throw CoreBudgetEngineError.invalidState }
+            updated.scheduledExpenses[index] = item
+        } else {
+            guard !updated.scheduledExpenses.contains(where: { $0.id == item.id }) else {
+                throw CoreBudgetEngineError.invalidState
+            }
+            updated.scheduledExpenses.append(item)
+        }
+        try commit(updated)
+    }
+
+    func deleteSchedule(_ item: ScheduledExpense) throws {
+        guard var updated = state else { throw AppBudgetViewModelError.budgetNotLoaded }
+        updated.scheduledExpenses.removeAll { $0.id == item.id && $0.cardID == item.cardID }
+        try commit(updated)
     }
 
     func canUndoHistoryEntry(
@@ -328,7 +407,9 @@ final class AppBudgetViewModel: ObservableObject {
     func setExpenseCardVisibility(
         _ isVisible: Bool,
         cardID: UUID,
-        in category: SharedExpenseCategoryKind
+        in category: SharedExpenseCategoryKind,
+        pauseSchedules: Bool = false,
+        now: Date = Date()
     ) throws -> Bool {
         guard var updated = state else {
             throw AppBudgetViewModelError.budgetNotLoaded
@@ -340,6 +421,13 @@ final class AppBudgetViewModel: ObservableObject {
             state: &updated
         ) else {
             return false
+        }
+        updated.scheduledExpenses = updated.scheduledExpenses.compactMap { item in
+            guard item.cardID == cardID else { return item }
+            if isVisible { return item.isPaused ? item.resumed(after: now) : item }
+            var hidden = item
+            hidden.isPaused = pauseSchedules
+            return hidden
         }
         try commit(updated)
         return true
@@ -460,15 +548,24 @@ final class AppBudgetViewModel: ObservableObject {
         }
     }
 
-    func selectAccountCurrency(accountID: UUID, currency: ForeignCurrencyType) throws {
+    var accountRequiringRate: FinanceAccountState? {
+        state?.finance.foreignCurrencyAccounts.first { $0.balanceAmount > 0 && $0.exchangeRate == nil }
+    }
+
+    func selectAccountCurrency(accountID: UUID, currency: ForeignCurrencyType, exchangeRate: Double,
+                               now: Date = Date()) throws {
         guard var updated = state else { throw AppBudgetViewModelError.budgetNotLoaded }
         guard let index = updated.finance.accounts.firstIndex(where: { $0.id == accountID }),
               updated.finance.accounts[index].kind == .currencySavings else {
             throw FinanceEngineError.incompatibleAccount
         }
         guard currency.rawValue != updated.currencyCode else { throw FinanceEngineError.incompatibleAccount }
-        guard updated.finance.accounts[index].currencyCode != currency.rawValue else { return }
+        guard ForeignHolding.validRate(exchangeRate) else { throw FinanceEngineError.invalidExchangeRate }
+        let period = BudgetPeriod(date: now)
+        guard !period.isBefore(updated.period) else { throw CoreBudgetEngineError.dateBeforeBudgetPeriod }
+        engine.rolloverIfNeeded(to: period, in: &updated)
         updated.finance.accounts[index].currencyCode = currency.rawValue
+        updated.finance.accounts[index].exchangeRate = exchangeRate
         try commit(updated)
     }
 
@@ -486,10 +583,7 @@ final class AppBudgetViewModel: ObservableObject {
         case .wants: ids = state.wants.cards.map(\.id)
         case .savings: ids = state.finance.accounts.map(\.id)
         }
-        var seen = Set<UUID>()
-        return ((state.cardDisplayOrder[category] ?? []) + ids).filter {
-            ids.contains($0) && seen.insert($0).inserted
-        }
+        return BudgetMonthDetails.orderedIDs(ids, preferred: state.cardDisplayOrder[category] ?? [])
     }
 
     func moveCard(_ cardID: UUID, to targetID: UUID, in category: ExpenseCategoryType) throws {
@@ -531,6 +625,7 @@ final class AppBudgetViewModel: ObservableObject {
         value.cards[index].isVisible = false
         if value.cards[index].kind == .custom {
             value.cards[index].isArchived = true
+            updated.scheduledExpenses.removeAll { $0.cardID == id }
         }
         if category == .essentials { updated.essentials = value } else { updated.wants = value }
         try commit(updated)
@@ -652,8 +747,19 @@ final class AppBudgetViewModel: ObservableObject {
                 kind = .savingsWithdrawalToFinance
             case .expenseCategories:
                 kind = .savingsWithdrawalToExpenses
-            case .external:
-                kind = .savingsWithdrawalExternal
+            case let .expense(category, cardID):
+                let cards = category == .essentials ? state.essentials.cards : state.wants.cards
+                guard let card = cards.first(where: { $0.id == cardID }) else { return nil }
+                return AppBudgetHistoryOperation(
+                    kind: .expense,
+                    amount: amount,
+                    currencyCode: state.currencyCode,
+                    title: card.name,
+                    iconName: card.iconName,
+                    category: category,
+                    cardID: card.id,
+                    savingsSourceID: account.id
+                )
             }
             counterAmount = result.distributedAmount
             counterCurrencyCode = result.distributedAmount > 0 ? state.currencyCode : nil

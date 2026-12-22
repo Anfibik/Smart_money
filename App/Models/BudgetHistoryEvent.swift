@@ -136,7 +136,7 @@ struct BudgetHistoryEvent: Identifiable, Codable, Hashable {
     var displaySubtitle: String? {
         switch type {
         case .expense:
-            return categoryTitleSnapshot
+            return hasInternalMovements ? counterpartyNameSnapshot ?? categoryTitleSnapshot : categoryTitleSnapshot
         case .income:
             return nil
         case .manualCardDeposit, .currencyWithdrawal:

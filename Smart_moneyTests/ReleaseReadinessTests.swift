@@ -56,7 +56,7 @@ final class ReleaseReadinessTests: XCTestCase {
             housingType: .rented, housingCost: 20_000, hasCar: false, childrenCount: 0,
             petsCount: 0, strategy: .balance,
             foreignCurrency: ForeignCurrencyType.available(excluding: base.rawValue)[0],
-            foreignCurrencyAmount: foreignAmount)
+            foreignCurrencyAmount: foreignAmount, foreignExchangeRate: foreignAmount > 0 ? 1.25 : nil)
     }
 
     private func model(store: GateStore = GateStore()) throws -> AppBudgetViewModel {
@@ -115,7 +115,7 @@ final class ReleaseReadinessTests: XCTestCase {
         store.saved = state
         let loaded = AppBudgetViewModel(store: store)
         let id = try XCTUnwrap(state.finance.foreignCurrencyAccounts.first?.id)
-        XCTAssertThrowsError(try loaded.selectAccountCurrency(accountID: id, currency: .usd))
+        XCTAssertThrowsError(try loaded.selectAccountCurrency(accountID: id, currency: .usd, exchangeRate: 1))
         XCTAssertEqual(loaded.state, state)
     }
 

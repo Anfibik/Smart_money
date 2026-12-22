@@ -1,5 +1,11 @@
 import Foundation
 
+extension ForeignHolding {
+    var summaryText: String {
+        AppLocalization.format("Currency: %@", AppCurrencyFormatter.string(amount, currencyCode: currencyCode))
+    }
+}
+
 enum AppCurrencyFormatter {
     static func symbol(for currencyCode: String) -> String {
         switch currencyCode {

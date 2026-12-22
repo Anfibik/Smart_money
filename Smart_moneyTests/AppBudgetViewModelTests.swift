@@ -5,6 +5,166 @@ import XCTest
 final class AppBudgetViewModelTests: XCTestCase {
     private let period = BudgetPeriod(year: 2026, month: 9)
 
+    private func localDate(_ month: Int, _ day: Int, _ hour: Int = 0, year: Int = 2026) -> Date {
+        Calendar.current.date(from: DateComponents(year: year, month: month, day: day, hour: hour))!
+    }
+
+    func testMonthlyScheduleClampsToMonthEndAndKeepsAnchorAfterEdit() throws {
+        for (year, last) in [(2026, 28), (2028, 29)] {
+            let item = ScheduledExpense(cardID: UUID(), amount: 100, date: localDate(1, 31, year: year),
+                                        hour: 22, frequency: .monthly)
+            let feb = try XCTUnwrap(item.following())
+            XCTAssertEqual(feb.nextDate(), localDate(2, last, 22, year: year))
+            let edit = ScheduledExpense(cardID: item.cardID, amount: 150, date: try XCTUnwrap(feb.nextDate()),
+                                        hour: 0, frequency: .monthly, replacing: feb)
+            XCTAssertEqual(edit.following()?.nextDate(), localDate(3, 31, year: year))
+            XCTAssertEqual(edit.following()?.following()?.nextDate(), localDate(4, 30, year: year))
+        }
+    }
+
+    func testSchedulesUseLocalHourAfterTravelAndDST() throws {
+        var berlin = Calendar(identifier: .gregorian)
+        berlin.timeZone = try XCTUnwrap(TimeZone(identifier: "Europe/Berlin"))
+        var other = berlin
+        other.timeZone = try XCTUnwrap(TimeZone(identifier: "Asia/Tokyo"))
+        let day = try XCTUnwrap(berlin.date(from: DateComponents(year: 2026, month: 3, day: 28)))
+        let item = ScheduledExpense(cardID: UUID(), amount: 10, date: day, hour: 2, frequency: .daily, calendar: berlin)
+        XCTAssertEqual(other.component(.hour, from: try XCTUnwrap(item.nextDate(calendar: other))), 2)
+        let dst = try XCTUnwrap(item.following(calendar: berlin))
+        XCTAssertEqual(berlin.component(.hour, from: try XCTUnwrap(dst.nextDate(calendar: berlin))), 3)
+        let next = try XCTUnwrap(dst.following(calendar: berlin)?.nextDate(calendar: berlin))
+        XCTAssertEqual(berlin.component(.hour, from: next), 2)
+        XCTAssertEqual(berlin.component(.day, from: next), 30)
+    }
+
+    func testCatchUpOrdersPaymentsBeforeClosingMonthsAndDoesNotRepeatOnReload() async throws {
+        var state = makeTestBudgetState()
+        state.period = period
+        state.essentials.availableAmount = 100
+        let id = state.essentials.cards[0].id
+        let model = AppBudgetViewModel(store: BudgetTestStore(state: state))
+        let daily = ScheduledExpense(cardID: id, amount: 20, date: localDate(9, 30), hour: 20, frequency: .daily)
+        let once = ScheduledExpense(cardID: id, amount: 5.25, date: localDate(9, 30), hour: 8, frequency: .once)
+        try model.saveSchedule(daily, now: localDate(9, 29))
+        try model.saveSchedule(once, now: localDate(9, 29))
+        try await model.refreshReportingMonth(now: localDate(9, 30, 4))
+        XCTAssertEqual(model.state?.domesticRemainingAmount, 100)
+        XCTAssertEqual(model.schedules(for: id), [once, daily])
+        let now = localDate(10, 2, 20)
+        try await model.refreshReportingMonth(now: now)
+        let after = try XCTUnwrap(model.state)
+        XCTAssertEqual(after.history.map(\.createdAt), [localDate(9, 30, 8), localDate(9, 30, 20),
+                                                        localDate(10, 1, 20), now])
+        XCTAssertEqual(after.monthlySnapshots.first?.expenseAmount, 25.25)
+        let september = try XCTUnwrap(after.monthlySnapshots.first)
+        XCTAssertEqual(september.details?.essentials.cards.first?.periodSpentAmount, 25.25)
+        XCTAssertEqual(CardHistoryService().archivedRows(from: after.history, cardID: id, snapshot: september)
+            .map(\.amount), [-20, -5.25])
+        XCTAssertEqual(after.periodOpeningAmount, 74.75)
+        XCTAssertEqual(after.periodSpentAmount, 40)
+        XCTAssertEqual(after.domesticRemainingAmount, 34.75)
+        XCTAssertEqual(after.scheduledExpenses.count, 1)
+        XCTAssertEqual(after.scheduledExpenses.first?.nextDate(), localDate(10, 3, 20))
+        let decoded = try JSONDecoder().decode(AppBudgetState.self, from: JSONEncoder().encode(after))
+        XCTAssertTrue(decoded.hasValidInvariants)
+        let reloaded = AppBudgetViewModel(store: BudgetTestStore(state: decoded))
+        try await reloaded.refreshReportingMonth(now: now)
+        XCTAssertEqual(reloaded.state, after)
+        try reloaded.undoHistoryEntry(id: try XCTUnwrap(after.history.last?.id), now: now)
+        try await reloaded.refreshReportingMonth(now: now)
+        XCTAssertEqual(reloaded.state?.periodSpentAmount, 20)
+    }
+
+    func testHiddenCardCanKeepChargingOrPauseWithoutBackfill() async throws {
+        for pause in [false, true] {
+            var state = makeTestBudgetState()
+            state.period = period
+            state.essentials.availableAmount = 100
+            let model = AppBudgetViewModel(store: BudgetTestStore(state: state))
+            let id = try model.addCustomSubcategory(categoryType: .wants, name: "Test", iconName: "star")
+            let weekly = ScheduledExpense(cardID: id, amount: 10, date: localDate(9, 2), hour: 0, frequency: .weekly)
+            let once = ScheduledExpense(cardID: id, amount: 2, date: localDate(9, 2), hour: 0, frequency: .once)
+            try model.saveSchedule(weekly, now: localDate(9, 1))
+            try model.saveSchedule(once, now: localDate(9, 1))
+            try model.setExpenseCardVisibility(false, cardID: id, in: .wants, pauseSchedules: pause)
+            XCTAssertThrowsError(try model.registerExpense(category: .wants, cardID: id, amount: 5, for: period))
+            try await model.refreshReportingMonth(now: localDate(9, 10))
+            XCTAssertEqual(model.state?.wants.periodSpentAmount, pause ? 0 : 22)
+            XCTAssertEqual(model.state?.essentials.availableAmount, pause ? 100 : 78)
+            XCTAssertEqual(model.state?.wants.cards.last?.isVisible, false)
+            try model.setExpenseCardVisibility(true, cardID: id, in: .wants, now: localDate(9, 10))
+            XCTAssertEqual(model.schedules(for: id).count, 1)
+            XCTAssertEqual(model.schedules(for: id).first?.nextDate(), localDate(9, 16))
+            try await model.refreshReportingMonth(now: localDate(9, 16))
+            XCTAssertEqual(model.state?.wants.periodSpentAmount, pause ? 10 : 32)
+            try model.removeExpenseCard(category: .wants, id: id, now: localDate(9, 17))
+            XCTAssertTrue(model.schedules(for: id).isEmpty)
+            XCTAssertTrue(model.state?.hasValidInvariants == true)
+        }
+    }
+
+    func testScheduleEditingAndDeletionValidateInputsAndKeepHistoryUntouched() throws {
+        var state = makeTestBudgetState()
+        state.period = period
+        let id = state.essentials.cards[0].id
+        let model = AppBudgetViewModel(store: BudgetTestStore(state: state))
+        let now = localDate(9, 1)
+        XCTAssertEqual(ScheduledExpense.selectableHours(for: nil), [0, 4, 8, 12, 16, 20])
+        for (amount, hour) in [(0.0, 4), (1, 2), (1, 3), (1, 24), (1, 0), (1_000_000_001, 4), (0.001, 4)] {
+            XCTAssertThrowsError(try model.saveSchedule(ScheduledExpense(cardID: id, amount: amount, date: now,
+                                                                         hour: hour, frequency: .once), now: now))
+        }
+        let original = ScheduledExpense(cardID: id, amount: 1, date: now, hour: 8, frequency: .once)
+        try model.saveSchedule(original, now: now)
+        let updated = ScheduledExpense(cardID: id, amount: 2, date: now, hour: 4, frequency: .weekly, replacing: original)
+        try model.saveSchedule(updated, replacing: original, now: now)
+        XCTAssertEqual(model.schedules(for: id), [updated])
+        try model.deleteSchedule(updated)
+        XCTAssertEqual(model.state, state)
+        XCTAssertThrowsError(try model.saveSchedule(updated, replacing: original, now: now))
+    }
+
+    func testLegacyScheduleKeepsItsHourWhenEditingAmount() throws {
+        var state = makeTestBudgetState()
+        state.period = period
+        let id = state.essentials.cards[0].id
+        let day = localDate(9, 4)
+        let legacy = ScheduledExpense(cardID: id, amount: 20, date: day, hour: 10, frequency: .weekly)
+        state.scheduledExpenses = [legacy]
+        let decoded = try JSONDecoder().decode(AppBudgetState.self, from: JSONEncoder().encode(state))
+        XCTAssertTrue(decoded.hasValidInvariants)
+        XCTAssertEqual(ScheduledExpense.selectableHours(for: legacy), [0, 4, 8, 10, 12, 16, 20])
+        let model = AppBudgetViewModel(store: BudgetTestStore(state: decoded))
+        let changed = ScheduledExpense(cardID: id, amount: 35, date: day, hour: 10, frequency: .weekly, replacing: legacy)
+        try model.saveSchedule(changed, replacing: legacy, now: localDate(9, 1))
+        XCTAssertEqual(model.schedules(for: id), [changed])
+        XCTAssertEqual(changed.nextDate(), localDate(9, 4, 10))
+    }
+
+    func testScheduleRetriesFailedSaveBeforeManualOperation() async throws {
+        var initial = makeTestBudgetState()
+        initial.period = period
+        let id = initial.essentials.cards[0].id
+        initial.scheduledExpenses = [ScheduledExpense(cardID: id, amount: 15, date: localDate(9, 2),
+                                                      hour: 2, frequency: .once)]
+        let store = MemoryStore()
+        store.loadResult = .init(state: initial, status: .loaded)
+        let model = AppBudgetViewModel(store: store)
+        let now = localDate(9, 2, 4)
+        store.acceptsWrites = false
+        do {
+            try await model.refreshReportingMonth(now: now)
+            XCTFail("Expected save to fail")
+        } catch { XCTAssertEqual(error as? AppBudgetViewModelError, .saveFailed) }
+        XCTAssertEqual(model.state, initial)
+        store.acceptsWrites = true
+        try await model.performSavedAction(now: now) {
+            try model.registerExpense(category: .essentials, cardID: id, amount: 5, for: period, createdAt: now)
+        }
+        XCTAssertEqual(store.savedState?.history.map { $0.operation.amount }, [15, 5])
+        XCTAssertEqual(store.savedState?.scheduledExpenses, [])
+    }
+
     func testCustomCardCreationFailureKeepsStateAndCanRetry() throws {
         let store = MemoryStore()
         store.loadResult = .init(state: makeTestBudgetState(), status: .loaded)
@@ -109,6 +269,115 @@ final class AppBudgetViewModelTests: XCTestCase {
         store.acceptsWrites = false
         XCTAssertThrowsError(try model.setExpenseCardVisibility(true, cardID: id, in: .wants))
         XCTAssertEqual(model.state, hidden)
+    }
+
+    func testArchiveFreezesCardSettingsOrderAndHistoryBeforeFirstEditOfNewMonth() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = AppBudgetStateStore(directoryURL: directory)
+        var initial = makeTestBudgetState()
+        initial.period = period
+        initial.wants.availableAmount = 500
+        let goal = FinanceAccountState(kind: .goal, name: "Bicycle", iconName: "bicycle",
+                                       balanceAmount: 120, targetAmount: 300)
+        let savings = FinanceAccountState(kind: .savings, name: "Savings", iconName: "banknote", balanceAmount: 600)
+        initial.finance.accounts = [goal, savings]
+        XCTAssertTrue(store.save(initial))
+        let model = AppBudgetViewModel(store: store)
+        let books = try model.addCustomSubcategory(categoryType: .wants, name: "Books", iconName: "book")
+        let music = try model.addCustomSubcategory(categoryType: .wants, name: "Music", iconName: "music.note")
+        let hidden = try model.addCustomSubcategory(categoryType: .wants, name: "Hidden", iconName: "star")
+        try model.setExpenseCardVisibility(false, cardID: hidden, in: .wants, now: localDate(9, 10))
+        try model.moveCard(music, to: books, in: .wants)
+        try model.registerExpense(category: .wants, cardID: books, amount: 100, for: period, createdAt: localDate(9, 15))
+        try model.performFinanceOperation(.withdrawSavings(accountID: savings.id, amount: 250,
+            destination: .expense(category: .wants, cardID: books)), for: period, createdAt: localDate(9, 30, 23))
+        let before = model.distribution
+
+        let october = localDate(10, 1)
+        try await model.performSavedAction(now: october) {
+            try model.updateExpenseCard(category: .wants, id: books, name: "New title", icon: "star")
+        }
+        try model.moveCard(books, to: music, in: .wants)
+        try model.updateGoal(accountID: goal.id, name: "New goal", targetAmount: 500)
+        try model.registerExpense(category: .wants, cardID: books, amount: 50,
+                                  for: BudgetPeriod(date: october), createdAt: october)
+        try model.removeExpenseCard(category: .wants, id: books, now: october)
+        try model.setExpenseCardVisibility(true, cardID: hidden, in: .wants, now: october)
+        model.flushPendingPersistence()
+        let restored = AppBudgetViewModel(store: AppBudgetStateStore(directoryURL: directory))
+        let state = try XCTUnwrap(restored.state)
+        let snapshot = try XCTUnwrap(state.monthlySnapshots.first)
+        let details = try XCTUnwrap(snapshot.details)
+        XCTAssertEqual(details.orderedCardIDs(in: .wants), [music, books, hidden])
+        XCTAssertEqual(details.finance.accounts[0], goal)
+        XCTAssertEqual(details.finance.accounts[1].balanceAmount, 350)
+        let archive = AppBudgetPresentationAdapter.distribution(details: details, income: snapshot.incomeAmount)
+        XCTAssertEqual(archive, before)
+        let wants = try XCTUnwrap(archive.categoryAllocations.first { $0.type == .wants })
+        XCTAssertEqual(wants.monthlyExpenseAmount, 350)
+        XCTAssertEqual(wants.remainingAmount, 400)
+        XCTAssertEqual(CategoryBudgetIndicatorMetrics(category: wants).remainingFraction, 0.8, accuracy: 0.001)
+        XCTAssertEqual(wants.subcategoryAllocations.filter(\.isVisible).map(\.name), ["Books", "Music"])
+        let service = CardHistoryService()
+        XCTAssertEqual(service.archivedRows(from: state.history, cardID: books, snapshot: snapshot).map(\.amount), [-250, -100])
+        XCTAssertEqual(service.archivedRows(from: state.history, cardID: savings.id, snapshot: snapshot).first?.title,
+                       AppLocalization.format("Expense → %@", "Books"))
+        XCTAssertEqual(state.wants.availableAmount, 350)
+        XCTAssertEqual(state.periodSpentAmount, 50)
+        XCTAssertNotEqual(restored.distribution, before)
+    }
+
+    func testSkippedMonthsKeepBalancesButNotCoveredOverrunsAndSpending() throws {
+        var state = makeTestBudgetState()
+        state.period = period
+        state.essentials.availableAmount = 100
+        state.wants.availableAmount = 30
+        state.wants.cards = [.init(kind: .custom, name: "Trip", iconName: "airplane")]
+        let model = AppBudgetViewModel(store: BudgetTestStore(state: state))
+        let cardID = state.wants.cards[0].id
+        try model.registerExpense(category: .wants, cardID: cardID, amount: 80, for: period, createdAt: localDate(9, 30))
+        let before = model.distribution
+        try model.rolloverIfNeeded(to: BudgetPeriod(year: 2026, month: 12))
+        let saved = try XCTUnwrap(model.state)
+        XCTAssertEqual(saved.monthlySnapshots.count, 3)
+        let first = try XCTUnwrap(saved.monthlySnapshots.first?.details)
+        XCTAssertEqual(AppBudgetPresentationAdapter.distribution(details: first, income: 0), before)
+        XCTAssertEqual(first.wants.remainingAmount, -50)
+        XCTAssertEqual(first.essentials.availableAmount, 50)
+        XCTAssertEqual(first.budgets[.essentials], 100)
+        for snapshot in saved.monthlySnapshots.dropFirst() {
+            let details = try XCTUnwrap(snapshot.details)
+            XCTAssertEqual(details.wants.remainingAmount, 0)
+            XCTAssertEqual(details.wants.cards.first?.periodSpentAmount, 0)
+            XCTAssertEqual(details.essentials.availableAmount, 50)
+            XCTAssertEqual(details.budgets[.essentials], 50)
+            XCTAssertEqual(AppBudgetPresentationAdapter.distribution(details: details, income: 0), model.distribution)
+            XCTAssertTrue(CardHistoryService().archivedRows(from: saved.history, cardID: cardID, snapshot: snapshot).isEmpty)
+        }
+    }
+
+    func testOlderSnapshotsRemainSummaryOnlyAfterNewMonthIsArchived() throws {
+        var state = makeTestBudgetState()
+        state.period = period
+        let old = BudgetMonthlySnapshot(period: .init(year: 2026, month: 8), openingAmount: 10,
+                                        incomeAmount: 50, expenseAmount: 30, closingAmount: 30)
+        state.monthlySnapshots = [old]
+        state.essentials.availableAmount = -70
+        let data = try JSONEncoder().encode(state)
+        XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("\"details\""))
+        var decoded = try JSONDecoder().decode(AppBudgetState.self, from: data)
+        CoreBudgetEngine().rolloverIfNeeded(to: BudgetPeriod(year: 2026, month: 11), in: &decoded)
+        XCTAssertTrue(decoded.hasValidInvariants)
+        XCTAssertEqual(decoded.monthlySnapshots.first, old)
+        XCTAssertEqual(decoded.dashboardArchive(for: old.period, isExpanded: true), old)
+        XCTAssertEqual(decoded.dashboardArchive(for: period, isExpanded: true)?.details?.essentials.remainingAmount, -70)
+        XCTAssertNil(decoded.dashboardArchive(for: period, isExpanded: false))
+        XCTAssertNil(decoded.dashboardArchive(for: decoded.period, isExpanded: true))
+        XCTAssertNil(decoded.dashboardArchive(for: nil, isExpanded: true))
+        XCTAssertNil(decoded.dashboardArchive(for: BudgetPeriod(year: 2025, month: 9), isExpanded: true))
+        XCTAssertEqual(DashboardMonthTimeline(state: decoded).summary(for: old.period)?.balanceAmount, 30)
+        XCTAssertEqual(decoded.monthlySnapshots.compactMap { $0.details?.essentials.remainingAmount }, [-70, -70])
     }
 
     func testActiveMonitorCrossesMidnightWithoutUserOperationAndSavesOnlyOnce() async throws {
@@ -1016,7 +1285,107 @@ final class AppBudgetViewModelTests: XCTestCase {
         XCTAssertEqual(model.state?.periodSpentAmount, 0)
     }
 
-    func testSavingsHistoryNamesEveryWithdrawalDestination() throws {
+    func testSavingsExpenseIsOneReversibleExpenseWithoutChangingProgress() async throws {
+        let now = Date()
+        var initial = makeTestBudgetState()
+        let savings = FinanceAccountState(kind: .savings, name: "Savings", iconName: "banknote", balanceAmount: 100_000)
+        initial.finance.accounts = [savings]
+        initial.wants.availableAmount = 25_000
+        initial.wants.cards = [.init(kind: .custom, name: "Travel", iconName: "airplane", periodSpentAmount: 5_000)]
+        let model = AppBudgetViewModel(store: BudgetTestStore(state: initial))
+        let id = try model.addCustomSubcategory(categoryType: .wants, name: "Books", iconName: "book")
+        let before = try XCTUnwrap(model.state)
+        let original = try XCTUnwrap(model.distribution.categoryAllocations.first { $0.type == .wants })
+        try await model.performSavedAction(now: now) {
+            try model.performFinanceOperation(.withdrawSavings(accountID: savings.id, amount: 20_000,
+                destination: .expense(category: .wants, cardID: id)), for: initial.period, createdAt: now)
+        }
+        let saved = try XCTUnwrap(model.state)
+        XCTAssertEqual(saved.finance.accounts.first?.balanceAmount, 80_000)
+        XCTAssertEqual(saved.wants.availableAmount, 25_000)
+        XCTAssertEqual(saved.wants.cards.last?.periodSpentAmount, 20_000)
+        XCTAssertEqual(saved.periodSpentAmount, 25_000)
+        XCTAssertEqual(saved.periodIncomeAmount, before.periodIncomeAmount)
+        XCTAssertEqual(saved.wants.periodIncomeAmount, before.wants.periodIncomeAmount)
+        XCTAssertEqual(saved.domesticRemainingAmount, before.domesticRemainingAmount - 20_000)
+        XCTAssertEqual(saved.history.count, 1)
+        let decoded = try JSONDecoder().decode(AppBudgetState.self, from: JSONEncoder().encode(saved))
+        let reloaded = AppBudgetViewModel(store: BudgetTestStore(state: decoded))
+        let wants = try XCTUnwrap(reloaded.distribution.categoryAllocations.first { $0.type == .wants })
+        XCTAssertEqual(wants.allocatedAmount, 50_000)
+        XCTAssertEqual(wants.monthlyExpenseAmount, 25_000)
+        XCTAssertEqual(CategoryBudgetIndicatorMetrics(category: wants), CategoryBudgetIndicatorMetrics(category: original))
+        let event = try XCTUnwrap(reloaded.historyEvents.first)
+        XCTAssertEqual(event.displayTitle, "Books")
+        XCTAssertEqual(event.displaySubtitle, AppLocalization.text("From savings"))
+        XCTAssertTrue(event.hasInternalMovements)
+        let stats = BudgetStatisticsService().buildSummary(from: reloaded.historyEvents)
+        XCTAssertEqual(stats.totalExpense, 20_000)
+        XCTAssertEqual(stats.totalIncome, 0)
+        XCTAssertEqual(stats.expenseOperationsCount, 1)
+        let expense = try XCTUnwrap(CardHistoryService().rows(from: decoded.history, cardID: id, now: now).first)
+        XCTAssertNil(expense.categoryName)
+        XCTAssertEqual(expense.transfers.map(\.amount), [20_000])
+        XCTAssertEqual(expense.transfers.first?.sourceName, SystemSubcategoryKey.savings.localizedName())
+        let source = try XCTUnwrap(CardHistoryService().rows(from: decoded.history, cardID: savings.id, now: now).first)
+        XCTAssertEqual(source.title, AppLocalization.format("Expense → %@", "Books"))
+        XCTAssertEqual(source.amount, -20_000)
+        try reloaded.undoHistoryEntry(id: event.id, now: now)
+        XCTAssertEqual(reloaded.state, before)
+
+        var rolled = saved
+        let next = try XCTUnwrap(Calendar.current.date(byAdding: .month, value: 1, to: now))
+        CoreBudgetEngine().rolloverIfNeeded(to: BudgetPeriod(date: next), in: &rolled)
+        XCTAssertEqual(rolled.periodSpentAmount, 0)
+        XCTAssertEqual(rolled.wants.availableAmount, 25_000)
+        XCTAssertEqual(rolled.periodCategoryBudgetAmounts[.wants], 25_000)
+        XCTAssertTrue(rolled.periodCategoryFunding.fromSavings.isEmpty)
+    }
+
+    func testSavingsExpenseRechecksBalanceAfterDuePayment() async throws {
+        let now = Date()
+        var initial = makeTestBudgetState()
+        let savings = FinanceAccountState(kind: .savings, name: "Savings", iconName: "banknote", balanceAmount: 100)
+        initial.finance.accounts = [savings]
+        initial.scheduledExpenses = [
+            ScheduledExpense(cardID: initial.essentials.cards[0].id, amount: 30, date: now, hour: 0, frequency: .daily)
+        ]
+        let model = AppBudgetViewModel(store: BudgetTestStore(state: initial))
+        do {
+            try await model.performSavedAction(now: now) {
+                try model.performFinanceOperation(.withdrawSavings(accountID: savings.id, amount: 90,
+                    destination: .expense(category: .essentials, cardID: initial.essentials.cards[0].id)),
+                    for: initial.period, createdAt: now)
+            }
+            XCTFail("Only 70 left after the scheduled payment")
+        } catch FinanceEngineError.insufficientFunds {}
+        XCTAssertEqual(model.state?.finance.accounts.first?.balanceAmount, 70)
+        XCTAssertEqual(model.state?.periodSpentAmount, 30)
+        XCTAssertEqual(model.historyEntries.count, 1)
+        XCTAssertNil(model.historyEntries.first?.operation.savingsSourceID)
+        XCTAssertTrue(model.state?.periodCategoryFunding.fromSavings.isEmpty == true)
+    }
+
+    func testSavingsExpenseDoesNotPublishPartialChangesOnSaveFailure() async throws {
+        var initial = makeTestBudgetState()
+        let savings = FinanceAccountState(kind: .savings, name: "Savings", iconName: "banknote", balanceAmount: 50)
+        initial.finance.accounts = [savings]
+        let store = MemoryStore()
+        store.loadResult = .init(state: initial, status: .loaded)
+        store.acceptsWrites = false
+        let model = AppBudgetViewModel(store: store)
+        do {
+            try await model.performSavedAction {
+                try model.performFinanceOperation(.withdrawSavings(accountID: savings.id, amount: 50,
+                    destination: .expense(category: .essentials, cardID: initial.essentials.cards[0].id)), for: initial.period)
+            }
+            XCTFail("Expected failed write")
+        } catch AppBudgetViewModelError.saveFailed {}
+        XCTAssertEqual(store.saveCalls, 1)
+        XCTAssertEqual(model.state, initial)
+    }
+
+    func testLegacySavingsWithdrawalStillDisplaysAndCanBeUndone() throws {
         var initial = makeTestBudgetState()
         let cushion = FinanceAccountState(
             kind: .emergencyFund,
@@ -1032,7 +1401,7 @@ final class AppBudgetViewModelTests: XCTestCase {
             balanceAmount: 100
         )
         initial.finance.accounts = [cushion, savings]
-        let viewModel = AppBudgetViewModel(store: BudgetTestStore(state: initial))
+        var viewModel = AppBudgetViewModel(store: BudgetTestStore(state: initial))
         let now = Date()
 
         try viewModel.performFinanceOperation(
@@ -1045,11 +1414,15 @@ final class AppBudgetViewModelTests: XCTestCase {
             for: initial.period,
             createdAt: now.addingTimeInterval(-1)
         )
-        try viewModel.performFinanceOperation(
-            .withdrawSavings(accountID: savings.id, amount: 10, destination: .external),
-            for: initial.period,
-            createdAt: now
-        )
+        let before = try XCTUnwrap(viewModel.state)
+        var legacy = before
+        legacy.finance.accounts[1].balanceAmount -= 10
+        try AppBudgetHistoryService().append(
+            operation: .init(kind: .savingsWithdrawalExternal, amount: 10, currencyCode: before.currencyCode,
+                             title: savings.name, iconName: savings.iconName, accountID: savings.id),
+            createdAt: now, before: before, after: &legacy)
+        let decoded = try JSONDecoder().decode(AppBudgetState.self, from: JSONEncoder().encode(legacy))
+        viewModel = AppBudgetViewModel(store: BudgetTestStore(state: decoded))
 
         let state = try XCTUnwrap(viewModel.state)
         XCTAssertEqual(state.history.map(\.operation.kind), [

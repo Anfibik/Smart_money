@@ -113,6 +113,7 @@ struct CoreBudgetEngine {
         cardID: UUID,
         amount: Double,
         for period: BudgetPeriod,
+        scheduled: Bool = false,
         in state: inout AppBudgetState
     ) throws -> ExpenseRegistrationResult {
         guard let expenseAmount = normalizedPositiveAmount(amount) else {
@@ -130,7 +131,7 @@ struct CoreBudgetEngine {
         guard let cardIndex = category.cards.firstIndex(where: { $0.id == cardID }) else {
             throw CoreBudgetEngineError.cardNotFound
         }
-        guard category.cards[cardIndex].isVisible, !category.cards[cardIndex].isArchived else {
+        guard category.cards[cardIndex].isVisible || scheduled, !category.cards[cardIndex].isArchived else {
             throw CoreBudgetEngineError.cardIsHidden
         }
 
@@ -170,13 +171,8 @@ struct CoreBudgetEngine {
         guard state.period.isBefore(period) else { return false }
 
         let closingAmount = state.domesticRemainingAmount
+        let previousPeriod = state.period
         archiveCurrentPeriod(closingAmount: closingAmount, in: &state)
-        archiveSkippedPeriods(
-            after: state.period,
-            before: period,
-            carriedAmount: closingAmount,
-            in: &state
-        )
         state.periodOpeningAmount = closingAmount
         state.period = period
         state.periodIncomeAmount = 0
@@ -188,6 +184,8 @@ struct CoreBudgetEngine {
         state.wants.periodIncomeAmount = 0
         resetCardExpenses(in: &state.essentials)
         resetCardExpenses(in: &state.wants)
+        // Inactive months carry balances and card settings, not last month's spending or coverage.
+        archiveSkippedPeriods(after: previousPeriod, before: period, carriedAmount: closingAmount, in: &state)
         return true
     }
 
@@ -200,7 +198,9 @@ struct CoreBudgetEngine {
             openingAmount: state.periodOpeningAmount,
             incomeAmount: state.periodIncomeAmount,
             expenseAmount: state.periodSpentAmount,
-            closingAmount: closingAmount
+            closingAmount: closingAmount,
+            foreignHoldings: state.finance.foreignHoldings,
+            details: BudgetMonthDetails(state: state)
         )
         upsert(snapshot, in: &state)
     }
@@ -213,13 +213,17 @@ struct CoreBudgetEngine {
     ) {
         var index = periodIndex(start) + 1
         let endIndex = periodIndex(end)
+        guard index < endIndex else { return }
+        let details = BudgetMonthDetails(state: state, inactiveMonth: true)
         while index < endIndex {
             let snapshot = BudgetMonthlySnapshot(
                 period: period(from: index),
                 openingAmount: carriedAmount,
                 incomeAmount: 0,
                 expenseAmount: 0,
-                closingAmount: carriedAmount
+                closingAmount: carriedAmount,
+                foreignHoldings: state.finance.foreignHoldings,
+                details: details
             )
             upsert(snapshot, in: &state)
             index += 1

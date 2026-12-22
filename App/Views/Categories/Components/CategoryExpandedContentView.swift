@@ -7,7 +7,7 @@ struct CategoryExpandedContentView: View {
     let canAddSubcategory: Bool
     let onSubcategoryTap: (SubcategoryAllocation) -> Void
     let orderedCardIDs: [UUID]
-    let onMoveCard: (UUID, UUID) async -> Bool
+    let onMoveCard: ((UUID, UUID) async -> Bool)?
     let onAddTap: () -> Void
 
     @State private var reorder = CardReorderSession()
@@ -19,10 +19,11 @@ struct CategoryExpandedContentView: View {
     @State private var landingToken: UUID?
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.categoryDisplayMode) private var displayMode
     @ScaledMetric(relativeTo: .caption) private var minimumCardHeight = CategoryCardLayout.minimumHeight
     @ScaledMetric(relativeTo: .title2) private var addIconSize: CGFloat = 22
 
-    private var layout: CategoryCardLayout { CategoryCardLayout(for: dynamicTypeSize) }
+    private var layout: CategoryCardLayout { CategoryCardLayout(for: dynamicTypeSize, mode: displayMode) }
 
     private var gridColumns: [GridItem] {
         Array(repeating: GridItem(.flexible(), spacing: layout.spacing), count: layout.columnCount)
@@ -31,49 +32,17 @@ struct CategoryExpandedContentView: View {
     var body: some View {
         LazyVGrid(columns: gridColumns, spacing: layout.spacing) {
             ForEach(visibleCards) { subcategory in
-                card(subcategory)
-                .opacity(reorder.cardID == subcategory.id ? 0.15 : 1)
-                .overlay {
-                    if reorder.cardID == subcategory.id {
-                        RoundedRectangle(cornerRadius: layout.cornerRadius)
-                            .strokeBorder(AppTheme.accent, style: StrokeStyle(
-                                lineWidth: 1.5 * layout.scale, dash: [5 * layout.scale, 3 * layout.scale]))
-                    }
+                if onMoveCard == nil {
+                    card(subcategory)
+                        .onTapGesture { onSubcategoryTap(subcategory) }
+                        .accessibilityHint(AppLocalization.text("View monthly transactions"))
+                } else {
+                    movableCard(subcategory)
                 }
-                .background {
-                    GeometryReader { geometry in
-                        Color.clear.preference(
-                            key: CardReorderFramesKey.self,
-                            value: [subcategory.id: geometry.frame(in: .named(category.id))]
-                        )
-                    }
-                }
-                .overlay {
-                    CardTouchSurface(
-                        onTap: { if !reorder.isActive { onSubcategoryTap(subcategory) } },
-                        onBegin: { beginDrag(id: subcategory.id) },
-                        onMove: { updateDrag(translation: $0) },
-                        onEnd: { finishDrag(cancelled: $0) },
-                        accessibilityIdentifier: "category.card.\(subcategory.id.uuidString)"
-                    )
-                    .accessibilityHidden(true)
-                }
-                .accessibilityHint(AppLocalization.text("Touch and hold, then drag to reorder within the category"))
             }
 
             if showsAddSubcategoryButton {
-                Button(action: onAddTap) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: layout.cornerRadius)
-                            .fill(canAddSubcategory ? AppTheme.cardBackground : AppTheme.disabledCardBackground)
-                        Image(systemName: "plus")
-                            .font(.system(size: addIconSize * layout.scale, weight: .semibold))
-                            .foregroundStyle(canAddSubcategory ? AppTheme.accent : .secondary)
-                    }
-                    .frame(maxWidth: .infinity, minHeight: minimumCardHeight * layout.scale)
-                }
-                .buttonStyle(.plain)
-                .disabled(!canAddSubcategory || reorder.isActive)
+                addCardButton
             }
         }
         .padding(.horizontal, 10)
@@ -98,6 +67,7 @@ struct CategoryExpandedContentView: View {
         }
         .onDisappear { resetDrag() }
         .onChange(of: dynamicTypeSize) { _, _ in resetDrag() }
+        .onChange(of: displayMode) { _, _ in resetDrag() }
         .onChange(of: orderedCardIDs) { _, ids in
             guard reorder.isActive else { return }
             let visibleIDs = Set(category.subcategoryAllocations.filter(\.isVisible).map(\.id))
@@ -114,6 +84,52 @@ struct CategoryExpandedContentView: View {
         .onChange(of: category.subcategoryAllocations.filter(\.isVisible).map(\.id)) { _, ids in
             if reorder.isActive && Set(ids) != Set(reorder.originalOrder) { resetDrag() }
         }
+    }
+
+    private func movableCard(_ subcategory: SubcategoryAllocation) -> some View {
+        card(subcategory)
+            .opacity(reorder.cardID == subcategory.id ? 0.15 : 1)
+            .overlay {
+                if reorder.cardID == subcategory.id {
+                    RoundedRectangle(cornerRadius: layout.cornerRadius)
+                        .strokeBorder(AppTheme.accent, style: StrokeStyle(
+                            lineWidth: 1.5 * layout.scale, dash: [5 * layout.scale, 3 * layout.scale]))
+                }
+            }
+            .background {
+                GeometryReader { geometry in
+                    Color.clear.preference(
+                        key: CardReorderFramesKey.self,
+                        value: [subcategory.id: geometry.frame(in: .named(category.id))]
+                    )
+                }
+            }
+            .overlay {
+                CardTouchSurface(
+                    onTap: { if !reorder.isActive { onSubcategoryTap(subcategory) } },
+                    onBegin: { beginDrag(id: subcategory.id) },
+                    onMove: { updateDrag(translation: $0) },
+                    onEnd: { finishDrag(cancelled: $0) },
+                    accessibilityIdentifier: "category.card.\(subcategory.id.uuidString)"
+                )
+                .accessibilityHidden(true)
+            }
+            .accessibilityHint(AppLocalization.text("Touch and hold, then drag to reorder within the category"))
+    }
+
+    private var addCardButton: some View {
+        Button(action: onAddTap) {
+            ZStack {
+                RoundedRectangle(cornerRadius: layout.cornerRadius)
+                    .fill(canAddSubcategory ? AppTheme.cardBackground : AppTheme.disabledCardBackground)
+                Image(systemName: "plus")
+                    .font(.system(size: addIconSize * layout.scale, weight: .semibold))
+                    .foregroundStyle(canAddSubcategory ? AppTheme.accent : .secondary)
+            }
+            .frame(maxWidth: .infinity, minHeight: minimumCardHeight * layout.scale)
+        }
+        .buttonStyle(.plain)
+        .disabled(!canAddSubcategory || reorder.isActive)
     }
 
     private func card(_ subcategory: SubcategoryAllocation) -> some View {
@@ -147,7 +163,7 @@ struct CategoryExpandedContentView: View {
         persistenceFinished = move == nil
         orderAcknowledged = move == nil
         animateLanding(settled, token: token)
-        if let move {
+        if let move, let onMoveCard {
             Task { @MainActor in
                 let saved = await onMoveCard(move.cardID, move.targetID)
                 guard reorder.token == token else { return }

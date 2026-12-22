@@ -1,44 +1,54 @@
 import SwiftUI
 
-struct CardManagementActionsView: View {
-    let onHide: (() -> Void)?
-    let onDelete: (() -> Void)?
+enum ExpenseCardAction: CaseIterable {
+    case hide, icon, rename, delete
 
-    var body: some View {
-        HStack(spacing: 16) {
-            if let onHide {
-                actionButton(title: AppLocalization.text("Hide"), systemImage: "eye.slash",
-                             tint: AppTheme.accent, action: onHide)
-                    .accessibilityIdentifier("card.hide")
-            }
-            if let onDelete {
-                actionButton(title: AppLocalization.text("Delete"), systemImage: "trash",
-                             tint: AppTheme.negative, role: .destructive, action: onDelete)
-                    .accessibilityIdentifier("card.delete")
+    static func options(for card: ExpenseCardState) -> [Self] {
+        allCases.filter { action in
+            switch action {
+            case .hide: !card.isRequired
+            case .icon, .rename, .delete: card.kind == .custom
             }
         }
-        .padding(16)
-        .frame(maxWidth: .infinity)
-        .background(AppTheme.panelBackground)
-        .clipShape(RoundedRectangle(cornerRadius: 16))
     }
 
-    private func actionButton(title: String, systemImage: String, tint: Color,
-                              role: ButtonRole? = nil, action: @escaping () -> Void) -> some View {
-        Button(role: role, action: action) {
-            VStack(spacing: 8) {
-                Image(systemName: systemImage)
-                    .font(.system(size: 22, weight: .medium))
-                    .frame(width: 44, height: 44)
-                    .background(AppTheme.cardBackground)
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
-                Text(title)
-                    .font(.caption.weight(.semibold))
-            }
-            .foregroundStyle(tint)
-            .frame(maxWidth: .infinity)
-            .contentShape(Rectangle())
+    var title: String {
+        switch self {
+        case .hide: AppLocalization.text("Hide card")
+        case .icon: AppLocalization.text("Change icon")
+        case .rename: AppLocalization.text("Rename")
+        case .delete: AppLocalization.text("Delete card")
         }
-        .buttonStyle(.plain)
+    }
+
+    var symbol: String {
+        switch self {
+        case .hide: "eye.slash"
+        case .icon: "photo"
+        case .rename: "pencil"
+        case .delete: "trash"
+        }
+    }
+}
+
+struct CardManagementActionsView: View {
+    let card: ExpenseCardState
+    let select: (ExpenseCardAction) -> Void
+
+    var body: some View {
+        Menu {
+            ForEach(ExpenseCardAction.options(for: card), id: \.self) { action in
+                Button(role: action == .delete ? .destructive : nil) {
+                    select(action)
+                } label: {
+                    Label(action.title, systemImage: action.symbol)
+                }
+            }
+        } label: {
+            Image(systemName: "gearshape")
+                .frame(width: 44, height: 44)
+                .accessibilityLabel(AppLocalization.text("Settings"))
+        }
+        .menuOrder(.fixed)
     }
 }

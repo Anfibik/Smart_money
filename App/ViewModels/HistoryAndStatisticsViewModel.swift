@@ -49,8 +49,29 @@ final class HistoryAndStatisticsViewModel: ObservableObject {
     private let locale: Locale
     private var allEvents: [BudgetHistoryEvent] = []
     private var currentPeriodEvents: [BudgetHistoryEvent] = []
+    private var currentBudgetPeriod: BudgetPeriod?
+    private var timeline: DashboardMonthTimeline?
+    private var currentCategoryFunding: [SharedExpenseCategoryKind: Double] = [:]
     private var isAdjustingSelection = false
     private var cancellables = Set<AnyCancellable>()
+
+    var balanceSummary: DashboardMonthSummary? {
+        switch periodMode {
+        case .month:
+            guard let selectedMonth else { return nil }
+            return timeline?.summary(for: BudgetPeriod(year: selectedMonth.year, month: selectedMonth.month))
+        case .year:
+            return timeline?.summaries.last { $0.period.year == selectedYear }
+        case .allTime:
+            return timeline?.currentSummary
+        }
+    }
+
+    var allocatedFunds: [SharedExpenseCategoryKind: Double] {
+        guard periodMode == .month, let period = currentBudgetPeriod,
+              selectedMonth?.year == period.year, selectedMonth?.month == period.month else { return [:] }
+        return currentCategoryFunding
+    }
 
     var monthsInSelectedYear: [HistoryMonthOption] {
         availableMonths.filter { $0.year == selectedMonth?.year }
@@ -115,6 +136,9 @@ final class HistoryAndStatisticsViewModel: ObservableObject {
     }
 
     private func handleHistoryUpdate(state: AppBudgetState?) {
+        currentBudgetPeriod = state?.period
+        timeline = state.map(DashboardMonthTimeline.init)
+        currentCategoryFunding = state?.periodCategoryBudgetAmounts ?? [:]
         self.currencyCode = state?.currencyCode ?? "UAH"
         let events = AppBudgetPresentationAdapter.historyEvents(from: state)
         allEvents = events.filter { $0.isInformational != true }.sorted { $0.createdAt > $1.createdAt }

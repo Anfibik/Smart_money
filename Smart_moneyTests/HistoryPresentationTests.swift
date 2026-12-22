@@ -5,6 +5,35 @@ import UIKit
 
 @MainActor
 final class HistoryPresentationTests: XCTestCase {
+    func testAllocatedFundsUseCurrentCategoryBudgetsAndAreHiddenForOtherPeriods() throws {
+        let now = Date()
+        let period = BudgetPeriod(date: now)
+        let previousDate = try XCTUnwrap(Calendar.current.date(byAdding: .month, value: -1, to: now))
+        let previous = BudgetPeriod(date: previousDate)
+        var state = makeTestBudgetState()
+        state.period = period
+        state.essentials.availableAmount = 50_000
+        state.wants.availableAmount = 18_000
+        state.wants.cards = [ExpenseCardState(kind: .shopping, name: "Shopping", iconName: "cart")]
+        state.finance.accounts = []
+        state.monthlySnapshots = [BudgetMonthlySnapshot(period: previous, openingAmount: 0,
+            incomeAmount: 0, expenseAmount: 0, closingAmount: 0)]
+        let budget = AppBudgetViewModel(store: BudgetTestStore(state: state))
+        let statistics = HistoryAndStatisticsViewModel(appBudgetViewModel: budget)
+
+        try budget.registerExpense(category: .wants, cardID: state.wants.cards[0].id, amount: 20_000,
+                                   for: period, createdAt: now)
+        XCTAssertEqual(budget.state?.essentials.availableAmount, 48_000)
+        XCTAssertEqual(statistics.allocatedFunds, [.essentials: 50_000, .wants: 18_000])
+        statistics.periodMode = .year
+        XCTAssertTrue(statistics.allocatedFunds.isEmpty)
+        statistics.periodMode = .month
+        statistics.selectCalendarMonth(HistoryMonthOption(year: previous.year, month: previous.month))
+        XCTAssertTrue(statistics.allocatedFunds.isEmpty)
+        statistics.selectCalendarMonth(HistoryMonthOption(year: period.year, month: period.month))
+        XCTAssertEqual(statistics.allocatedFunds, [.essentials: 50_000, .wants: 18_000])
+    }
+
     func testOrdinaryExpenseAlwaysShowsItsCategoryAfterReloadWithoutTransfers() throws {
         for category in SharedExpenseCategoryKind.allCases {
             var initial = makeTestBudgetState()
@@ -265,8 +294,49 @@ final class HistoryPresentationTests: XCTestCase {
         add(attachment)
     }
 
-    func testCustomCardManagementActionsRenderHideAndDeleteAtNarrowWidth() {
-        let root = CardManagementActionsView(onHide: {}, onDelete: {})
+    func testTwoLineCategoryHeaderRendersLargeAmountsInBothStates() throws {
+        var state = makeTestBudgetState()
+        state.essentials.availableAmount = 99_000_000
+        state.essentials.cards[0].periodSpentAmount = 99_000_000
+        state.wants.availableAmount = -99_000_000
+        state.wants.cards = [
+            ExpenseCardState(kind: .shopping, name: "Shopping", iconName: "cart", periodSpentAmount: 99_000_000)
+        ]
+        let categories = AppBudgetPresentationAdapter.distribution(from: state)
+            .categoryAllocations.filter { $0.budgetBehavior == .sharedPool }
+        let root = VStack(spacing: 12) {
+            ForEach(categories) { category in
+                ForEach([false, true], id: \.self) { isExpanded in
+                    CategoryHeaderView(category: category, currencyCode: "UAH", isExpanded: isExpanded,
+                        isInteractive: true, onTap: {})
+                        .background(AppTheme.panelBackground, in: RoundedRectangle(cornerRadius: 12))
+                }
+            }
+        }.padding(16).background(AppTheme.appBackground)
+        let host = UIHostingController(rootView: root)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 420))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        host.view.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        let image = UIGraphicsImageRenderer(bounds: host.view.bounds).image { _ in
+            host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
+        }
+        let attachment = XCTAttachment(image: image)
+        attachment.name = "Two-line category headers with 99 million"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    func testExpenseCardMenuPermissionsAndNarrowLayout() {
+        let card = ExpenseCardState(kind: .custom, name: "Custom", iconName: "star")
+        XCTAssertEqual(ExpenseCardAction.options(for: card), [.hide, .icon, .rename, .delete])
+        let required = ExpenseCardState(kind: .food, name: "Food", iconName: "fork.knife")
+        XCTAssertEqual(ExpenseCardAction.options(for: required), [])
+        let optional = ExpenseCardState(kind: .sport, name: "Sport", iconName: "figure.run")
+        XCTAssertEqual(ExpenseCardAction.options(for: optional), [.hide])
+        let root = CardManagementActionsView(card: card) { _ in }
             .padding(16)
             .background(AppTheme.appBackground)
         let host = UIHostingController(rootView: root)
@@ -281,10 +351,53 @@ final class HistoryPresentationTests: XCTestCase {
             host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
         }
         let attachment = XCTAttachment(image: image)
-        attachment.name = "Custom card hide and delete actions"
+        attachment.name = "Expense card menu"
         attachment.lifetime = .keepAlways
         add(attachment)
         XCTAssertEqual(host.view.bounds.width, 320, accuracy: 0.01)
+    }
+
+    func testScheduledExpenseEditorAndListRender() throws {
+        var state = makeTestBudgetState()
+        let id = try XCTUnwrap(state.essentials.cards.first?.id)
+        let tomorrow = try XCTUnwrap(Calendar.current.date(byAdding: .day, value: 1, to: Date()))
+        for empty in [true, false] {
+            if !empty {
+                state.scheduledExpenses = [
+                    ScheduledExpense(cardID: id, amount: 75.50, date: tomorrow, hour: 10, frequency: .weekly),
+                    ScheduledExpense(cardID: id, amount: 250, date: tomorrow, hour: 20, frequency: .monthly)
+                ]
+            }
+            let model = AppBudgetViewModel(store: BudgetTestStore(state: state))
+            let root = Group {
+                if empty {
+                    NavigationStack {
+                        ScheduleEditor(model: model, cardID: id, currencyCode: "UAH", amount: 12345.67)
+                    }
+                } else {
+                    ScheduledExpensesView(model: model, cardID: id, currencyCode: "UAH") { _ in }
+                }
+            }
+                .environment(\.colorScheme, .dark)
+                .tint(AppTheme.accent)
+            let host = UIHostingController(rootView: root)
+            let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 375, height: 800))
+            window.rootViewController = host
+            window.makeKeyAndVisible()
+            defer { window.isHidden = true }
+            host.view.layoutIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.25))
+            host.view.layoutIfNeeded()
+            let image = UIGraphicsImageRenderer(bounds: host.view.bounds).image { _ in
+                host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
+            }
+            let attachment = XCTAttachment(image: image)
+            attachment.name = empty ? "Schedule editor" : "Schedule list"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+            XCTAssertEqual(host.view.bounds.width, 375, accuracy: 0.01)
+            XCTAssertEqual(model.state, state)
+        }
     }
 
     func testReorderStartsWithOnlyTheTouchedCardMeasured() {
@@ -486,6 +599,69 @@ final class HistoryPresentationTests: XCTestCase {
         gesture.testState = .ended
         coordinator.hold(gesture)
         await fulfillment(of: [moved], timeout: 2)
+    }
+
+    func testSwitchingDisplayModeCancelsDragWithoutSavingOrChangingMoney() async throws {
+        var state = makeTestBudgetState()
+        state.wants.cards = (0..<6).map {
+            ExpenseCardState(kind: .custom, name: "Card \($0)", iconName: "book.fill")
+        }
+        let model = AppBudgetViewModel(store: BudgetTestStore(state: state))
+        let category = try XCTUnwrap(model.distribution.categoryAllocations.first { $0.type == .wants })
+        let order = ReorderTestOrder(ids: state.wants.cards.map(\.id))
+        let root = ReorderTestGrid(category: category, order: order, onMove: { _, _ in
+            XCTFail("Changing layout must not save a drag")
+            return false
+        }).environment(\.dynamicTypeSize, .large)
+        let host = UIHostingController(rootView: root)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 360, height: 500))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        host.view.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(150))
+        func descendants(_ view: UIView) -> [UIView] {
+            view.subviews.flatMap { [$0] + descendants($0) }
+        }
+        let identifier = "category.card.\(order.ids[0].uuidString)"
+        let first = try XCTUnwrap(descendants(host.view).first { $0.accessibilityIdentifier == identifier })
+        let hold = try XCTUnwrap(first.gestureRecognizers?.compactMap { $0 as? UILongPressGestureRecognizer }.first)
+        let coordinator = try XCTUnwrap(hold.delegate as? CardTouchSurface.Coordinator)
+        let frame = first.convert(first.bounds, to: window)
+        let gesture = ReorderTestHoldGesture(target: nil, action: nil)
+        first.addGestureRecognizer(gesture)
+        gesture.testLocation = CGPoint(x: frame.midX, y: frame.midY)
+        gesture.testState = .began
+        coordinator.hold(gesture)
+        order.mode = .compact
+        try await Task.sleep(for: .milliseconds(150))
+        host.view.layoutIfNeeded()
+        gesture.testState = .ended
+        coordinator.hold(gesture)
+        try await Task.sleep(for: .milliseconds(100))
+        host.view.setNeedsLayout()
+        host.view.layoutIfNeeded()
+        let image = UIGraphicsImageRenderer(bounds: host.view.bounds).image { _ in
+            host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
+        }
+        let attachment = XCTAttachment(image: image)
+        attachment.name = "Display mode changed during card hold"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        XCTAssertEqual(order.mode, .compact)
+        XCTAssertEqual(order.ids, state.wants.cards.map(\.id))
+        XCTAssertEqual(model.state, state)
+        let frames = try order.ids.prefix(4).map { id in
+            let view = try XCTUnwrap(descendants(host.view).first {
+                $0.accessibilityIdentifier == "category.card.\(id.uuidString)"
+            })
+            return view.convert(view.bounds, to: window)
+        }
+        XCTAssertEqual(frames.count, 4)
+        for frame in frames {
+            XCTAssertEqual(frame.minY, frames[0].minY, accuracy: 1)
+            XCTAssertEqual(frame.width, (360 - 20 - 18) / 4, accuracy: 1)
+        }
     }
 
     func testDroppedCardKeepsItsDestinationWhilePersistenceIsDelayed() async throws {
@@ -889,21 +1065,20 @@ final class HistoryPresentationTests: XCTestCase {
 
     func testExpenseFormValidatesAmountWithoutRequiringBudgetCoverage() {
         let id = UUID()
-        let edit = EditSubcategoryTarget(subcategoryID: id, categoryType: .essentials,
-            categoryTitle: "Основные", subcategoryName: "Питание", isSystem: true,
-            isRequired: true,
-            budgetBehavior: .sharedPool, moneyBehavior: .expenseTracker, currencyCode: "UAH")
-        let target = ExpenseTarget(categoryType: .essentials, subcategoryID: id,
-            subcategoryName: "Питание", currencyCode: "UAH", budgetBehavior: .sharedPool,
-            moneyBehavior: .expenseTracker, systemKey: .food, editTarget: edit)
+        let target = ExpenseTarget(id: id, category: .essentials)
         for balance in [100.0, 0, -100] {
             for (input, expected) in [("", false), ("0", false), ("0,01", true),
                 ("200", true), ("1000000000", true), ("1000000001", false),
                 ("-500", false), ("12a3", false), ("1,234.567", false), ("12.3456", false)] {
-                let form = ExpenseSheetView(target: target, currencyCode: "UAH",
-                    currentCardAmount: balance, historyEntries: [], managementDestination: EmptyView(),
-                    expenseInput: .constant(input), onPay: { _ in }, onHide: {}, onCancel: {})
+                var state = makeTestBudgetState()
+                state.essentials.availableAmount = balance
+                let model = AppBudgetViewModel(store: BudgetTestStore(state: state))
+                let form = ExpenseSheetView(model: model, target: target, currencyCode: "UAH",
+                                            expenseInput: .constant(input), onCancel: {})
                 XCTAssertEqual(form.canPay, expected, "Input: \(input); balance: \(balance)")
+                XCTAssertEqual(form.customKeyboard.canPerformSecondary, expected)
+                XCTAssertEqual(form.customKeyboard.secondaryTitle, AppLocalization.text("Schedule expense"))
+                XCTAssertNotNil(form.customKeyboard.onSecondary)
             }
         }
     }
@@ -912,7 +1087,7 @@ final class HistoryPresentationTests: XCTestCase {
         for currencyCode in ["USD", "UAH"] {
             var state = makeTestBudgetState()
             let currency = FinanceAccountState(kind: .currencySavings, name: "Валюта", iconName: "banknote",
-                balanceAmount: 100, currencyCode: currencyCode)
+                balanceAmount: 100, currencyCode: currencyCode, exchangeRate: currencyCode == "USD" ? 42 : 1)
             state.finance.accounts = [currency]
             let budget = AppBudgetViewModel(store: BudgetTestStore(state: state))
             let statistics = HistoryAndStatisticsViewModel(appBudgetViewModel: budget)
@@ -941,7 +1116,7 @@ final class HistoryPresentationTests: XCTestCase {
 
     func testCurrencyEntriesDoNotHideRealIncomeExpenseOrInternalTransfer() throws {
         var state = makeTestBudgetState()
-        let currency = FinanceAccountState(kind: .currencySavings, name: "Валюта", iconName: "banknote", currencyCode: "USD")
+        let currency = FinanceAccountState(kind: .currencySavings, name: "Валюта", iconName: "banknote", currencyCode: "USD", exchangeRate: 42)
         let savings = FinanceAccountState(kind: .savings, name: "Накопления", iconName: "banknote")
         state.finance.accounts = [currency, savings]
         let budget = AppBudgetViewModel(store: BudgetTestStore(state: state))
@@ -1297,6 +1472,7 @@ private final class ReorderTestHoldGesture: UILongPressGestureRecognizer {
 @MainActor
 private final class ReorderTestOrder: ObservableObject {
     @Published var ids: [UUID]
+    @Published var mode: CategoryDisplayMode = .standard
     init(ids: [UUID]) { self.ids = ids }
 }
 
@@ -1313,5 +1489,6 @@ private struct ReorderTestGrid: View {
                 onMoveCard: onMove, onAddTap: {})
         }
         .background(AppTheme.appBackground)
+        .environment(\.categoryDisplayMode, order.mode)
     }
 }

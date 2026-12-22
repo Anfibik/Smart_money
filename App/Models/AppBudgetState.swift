@@ -18,6 +18,7 @@ struct AppBudgetState: Codable, Hashable {
     var initialIncome: InitialBudgetIncome?
     /// Visual order only; never changes financial allocation priorities.
     var cardDisplayOrder: [ExpenseCategoryType: [UUID]] = [:]
+    var scheduledExpenses: [ScheduledExpense] = []
 
     init(
         schemaVersion: Int = AppBudgetState.currentSchemaVersion,
@@ -56,6 +57,7 @@ struct AppBudgetState: Codable, Hashable {
         case history
         case initialIncome
         case cardDisplayOrder
+        case scheduledExpenses
     }
 
     init(from decoder: Decoder) throws {
@@ -74,6 +76,7 @@ struct AppBudgetState: Codable, Hashable {
         )
         cardDisplayOrder = try container.decodeIfPresent([ExpenseCategoryType: [UUID]].self, forKey: .cardDisplayOrder) ?? [:]
         initialIncome = try container.decodeIfPresent(InitialBudgetIncome.self, forKey: .initialIncome)
+        scheduledExpenses = try container.decodeIfPresent([ScheduledExpense].self, forKey: .scheduledExpenses) ?? []
     }
 
     var sharedCategories: [SharedCategoryBudgetState] {
@@ -123,19 +126,28 @@ struct AppBudgetState: Codable, Hashable {
     /// Deriving outgoing coverage from the journal also repairs the display
     /// for already saved operations, without changing balances or file format.
     var periodCategoryBudgetAmounts: [SharedExpenseCategoryKind: Double] {
+        periodCategoryFunding.budgets
+    }
+
+    var periodCategoryFunding: (budgets: [SharedExpenseCategoryKind: Double], fromSavings: [SharedExpenseCategoryKind: Double]) {
         var provided: [SharedExpenseCategoryKind: Double] = [:]
+        var fromSavings: [SharedExpenseCategoryKind: Double] = [:]
         for entry in history where entry.operation.kind == .expense && entry.undoDelta.periodAfter == period {
             guard let recipient = entry.operation.category else { continue }
+            if entry.operation.savingsSourceID != nil {
+                fromSavings[recipient, default: 0] += entry.operation.amount
+                continue
+            }
             let donor: SharedExpenseCategoryKind = recipient == .essentials ? .wants : .essentials
             let change = donor == .essentials
                 ? entry.undoDelta.essentialsAvailableAmount : entry.undoDelta.wantsAvailableAmount
             guard let change, change.beforeAmount > change.afterAmount else { continue }
             provided[donor, default: 0] += change.beforeAmount - change.afterAmount
         }
-        return [
+        return ([
             .essentials: CoreBudgetValue.signedAmount(essentials.periodTrackedAmount + provided[.essentials, default: 0]),
             .wants: CoreBudgetValue.signedAmount(wants.periodTrackedAmount + provided[.wants, default: 0])
-        ]
+        ], fromSavings)
     }
 
     var hasValidInvariants: Bool {
@@ -159,6 +171,11 @@ struct AppBudgetState: Codable, Hashable {
         }
 
         let cardIDs = sharedCategories.flatMap(\.cards).map(\.id)
+        if !scheduledExpenses.isEmpty {
+            let activeIDs = Set(sharedCategories.flatMap(\.cards).filter { !$0.isArchived }.map(\.id))
+            guard Set(scheduledExpenses.map(\.id)).count == scheduledExpenses.count,
+                  scheduledExpenses.allSatisfy({ activeIDs.contains($0.cardID) && $0.isValid }) else { return false }
+        }
         let accountIDs = finance.accounts.map(\.id)
         let historyIDs = history.map(\.id)
         let snapshotPeriods = monthlySnapshots.map(\.period.key)
@@ -201,7 +218,7 @@ struct AppBudgetState: Codable, Hashable {
         )
     }
 
-    private static func isValid(_ category: SharedCategoryBudgetState) -> Bool {
+    static func isValid(_ category: SharedCategoryBudgetState) -> Bool {
         guard category.allocationPercentage.isFinite,
               (0...100).contains(category.allocationPercentage),
               category.availableAmount.isFinite,
@@ -228,7 +245,7 @@ struct AppBudgetState: Codable, Hashable {
         return category.housingPlannedAmount.isFinite && category.housingPlannedAmount >= 0
     }
 
-    private static func isValid(_ finance: FinanceBudgetState) -> Bool {
+    static func isValid(_ finance: FinanceBudgetState) -> Bool {
         finance.allocationPercentage.isFinite
             && (0...100).contains(finance.allocationPercentage)
             && finance.unallocatedAmount.isFinite
@@ -236,6 +253,7 @@ struct AppBudgetState: Codable, Hashable {
             && finance.accounts.allSatisfy { account in
                 account.balanceAmount.isFinite
                     && account.balanceAmount >= 0
+                    && (account.exchangeRate.map(ForeignHolding.validRate) ?? true)
                     && !account.name.isEmpty
                     && !account.iconName.isEmpty
                     && (account.targetAmount?.isFinite ?? true)

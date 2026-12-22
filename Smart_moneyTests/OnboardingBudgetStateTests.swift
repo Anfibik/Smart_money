@@ -166,9 +166,28 @@ final class OnboardingBudgetStateTests: XCTestCase {
         let currency = try XCTUnwrap(state.finance.foreignCurrencyAccounts.first)
         XCTAssertEqual(currency.currencyCode, "USD")
         XCTAssertEqual(currency.balanceAmount, 1_235)
+        XCTAssertEqual(currency.exchangeRate, 42.5123)
         XCTAssertEqual(state.domesticRemainingAmount, 400_000)
         XCTAssertEqual(state.finance.emergencyFund?.targetAmount, preview.configuration.emergencyTarget)
         XCTAssertEqual(state.finance.emergencyFund?.targetAmount, 771_600)
+    }
+
+    func testForeignOnboardingRequiresRateInSelectedBaseCurrency() throws {
+        for rate: Double? in [nil, 0, -1, 0.006125] {
+            let input = StartOnboardingInput(baseCurrency: .eur, monthlyIncome: 2_000, capital: 10_000,
+                housingType: .rented, housingCost: 500, hasCar: false, childrenCount: 0, petsCount: 0,
+                strategy: .balance, foreignCurrency: .jpy, foreignCurrencyAmount: 20_000, foreignExchangeRate: rate)
+            let preview = StartOnboardingBuilder().buildPreview(input: input)
+            if rate == 0.006125 {
+                let state = try factory.makeState(from: preview, for: period)
+                XCTAssertEqual(state.currencyCode, "EUR")
+                XCTAssertEqual(state.domesticRemainingAmount, 10_000)
+                XCTAssertEqual(DashboardMonthTimeline(state: state).currentSummary.balanceAmount, 10_122.5)
+            } else {
+                XCTAssertNotNil(preview.validationMessage)
+                XCTAssertThrowsError(try factory.makeState(from: preview, for: period))
+            }
+        }
     }
 
     func testWholeUnitRoundingIsNotRepeatedByNewEngine() throws {
@@ -234,7 +253,8 @@ final class OnboardingBudgetStateTests: XCTestCase {
                 childrenCount: hasFamily ? 1 : 0, petsCount: hasPets ? 1 : 0,
                 strategy: strategy,
                 selectedRecommendationKeys: selected, goalTargetAmount: 100_000,
-                foreignCurrencyAmount: foreignAmount
+                foreignCurrencyAmount: foreignAmount,
+                foreignExchangeRate: foreignAmount > 0 ? 42.5123 : nil
             )
         )
     }

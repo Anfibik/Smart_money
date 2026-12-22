@@ -31,6 +31,7 @@ struct CategoryAllocation: Identifiable, Hashable {
     let monthlyExpenseAmount: Double
     let subcategoryAllocations: [SubcategoryAllocation]
     var housingPlannedAmount: Double = 0
+    var savingsFundedExpenseAmount: Double = 0
 
 }
 

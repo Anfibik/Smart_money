@@ -20,6 +20,7 @@ struct StartOnboardingFlowView: View {
     @State private var hasForeignCurrency = false
     @State private var foreignCurrency: ForeignCurrencyType = .usd
     @State private var foreignCurrencyAmountInput = "0"
+    @State private var rateInput = ""
     @State private var isForeignCurrencyAmountFocused = false
     @State private var isForeignCurrencyPickerPresented = false
 
@@ -64,13 +65,16 @@ struct StartOnboardingFlowView: View {
                 }
             }
             .onChange(of: baseCurrency) { _, code in
+                rateInput = ""
                 if foreignCurrency.rawValue == code.rawValue {
                     foreignCurrency = ForeignCurrencyType.available(excluding: code.rawValue)[0]
                     foreignCurrencyAmountInput = "0"
                 }
             }
+            .onChange(of: foreignCurrency) { rateInput = "" }
             .onChange(of: hasForeignCurrency) { _, isEnabled in
                 if !isEnabled {
+                    rateInput = ""
                     foreignCurrencyAmountInput = "0"
                     isForeignCurrencyAmountFocused = false
                 }
@@ -209,6 +213,8 @@ struct StartOnboardingFlowView: View {
                             currencyCode: foreignCurrency.rawValue,
                             externalFocus: $isForeignCurrencyAmountFocused
                         )
+                        ExchangeRateField(input: $rateInput, foreignCode: foreignCurrency.rawValue,
+                                          baseCode: baseCurrency.rawValue)
                     }
                 }
 
@@ -239,7 +245,7 @@ struct StartOnboardingFlowView: View {
                     validationText(AppLocalization.text("Housing costs cannot exceed your average monthly income."))
                 }
 
-                if !isStepTwoValid {
+                if !isStepTwoValid && (!hasForeignCurrency || ForeignHolding.parseRate(rateInput) != nil) {
                     validationText(stepTwoValidationMessage)
                 }
             }
@@ -557,7 +563,8 @@ struct StartOnboardingFlowView: View {
         BudgetInputLimit.isValid(parsedDouble(monthlyIncomeInput))
             && BudgetInputLimit.isValid(parsedDouble(housingCostInput))
             && BudgetInputLimit.isValid(parsedDouble(capitalInput), allowsNegative: true)
-            && (!hasForeignCurrency || BudgetInputLimit.isValid(parsedDouble(foreignCurrencyAmountInput)))
+            && (!hasForeignCurrency || (BudgetInputLimit.isValid(parsedDouble(foreignCurrencyAmountInput))
+                && ForeignHolding.parseRate(rateInput) != nil))
             && resolvedInput.hasValidAmounts
     }
 
@@ -595,7 +602,8 @@ struct StartOnboardingFlowView: View {
             foreignCurrency: foreignCurrency,
             foreignCurrencyAmount: hasForeignCurrency
                 ? parsedDouble(foreignCurrencyAmountInput)
-                : 0
+                : 0,
+            foreignExchangeRate: hasForeignCurrency ? ForeignHolding.parseRate(rateInput) : nil
         )
     }
 

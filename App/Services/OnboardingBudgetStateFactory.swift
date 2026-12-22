@@ -73,6 +73,13 @@ struct OnboardingBudgetStateFactory {
                         throw OnboardingBudgetStateError.inconsistentPreview
                     }
                     state.finance.accounts[index].balanceAmount = card.remainingAmount
+                    if state.finance.accounts[index].kind == .currencySavings {
+                        let rate = configuration.input.foreignExchangeRate
+                        guard card.remainingAmount == 0 || rate != nil else {
+                            throw OnboardingBudgetStateError.inconsistentPreview
+                        }
+                        state.finance.accounts[index].exchangeRate = rate
+                    }
                 }
             } else {
                 guard allocation.budgetBehavior == .sharedPool,

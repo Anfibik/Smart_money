@@ -32,8 +32,28 @@ struct CardHistoryService {
     func rows(from entries: [AppBudgetHistoryEntry], cardID: UUID,
               now: Date = Date(), calendar: Calendar = .current,
               language: AppLanguage = .current,
-              financeAccounts: [FinanceAccountState] = []) -> [CardHistoryRow] {
+              financeAccounts: [FinanceAccountState] = [], state: AppBudgetState? = nil) -> [CardHistoryRow] {
         guard let month = calendar.dateInterval(of: .month, for: now) else { return [] }
+        return cardRows(entries.filter { $0.createdAt >= month.start && $0.createdAt < month.end },
+                        cardID: cardID, language: language, financeAccounts: financeAccounts) {
+            $0.expenseTitle(in: state, language: language)
+        }
+    }
+
+    func archivedRows(from entries: [AppBudgetHistoryEntry], cardID: UUID, snapshot: BudgetMonthlySnapshot,
+                      language: AppLanguage = .current) -> [CardHistoryRow] {
+        guard let details = snapshot.details else { return [] }
+        // Keep transactions in their booked period even after a time-zone change.
+        return cardRows(entries.filter { $0.undoDelta.periodAfter == snapshot.period },
+                        cardID: cardID, language: language, financeAccounts: details.finance.accounts) { operation in
+            let cards = operation.category == .essentials ? details.essentials.cards : details.wants.cards
+            return operation.expenseTitle(cards: cards, language: language)
+        }
+    }
+
+    private func cardRows(_ entries: [AppBudgetHistoryEntry], cardID: UUID, language: AppLanguage,
+                          financeAccounts: [FinanceAccountState],
+                          expenseTitle: (AppBudgetHistoryOperation) -> String) -> [CardHistoryRow] {
         // Completed goals may no longer be in the current account list.
         var accounts = Dictionary(financeAccounts.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         for entry in entries {
@@ -42,9 +62,6 @@ struct CardHistoryService {
             }
         }
         return entries.compactMap { entry in
-            guard entry.createdAt >= month.start, entry.createdAt < month.end else {
-                return nil
-            }
             if entry.operation.kind == .expense,
                entry.operation.cardID == cardID {
                 var result = row(
@@ -53,7 +70,7 @@ struct CardHistoryService {
                     title: AppLocalization.text("Expense", language: language)
                 )
                 result.transfers = transfers(for: entry, accounts: accounts, language: language)
-                if let category = entry.operation.category {
+                if entry.operation.savingsSourceID == nil, let category = entry.operation.category {
                     result.categoryName = categoryName(category, language: language)
                 }
                 return result
@@ -65,7 +82,9 @@ struct CardHistoryService {
             return row(
                 entry: entry,
                 amount: amount,
-                title: title(for: entry.operation.kind, amount: amount, language: language)
+                title: entry.operation.savingsSourceID == cardID
+                    ? AppLocalization.format("Expense → %@", expenseTitle(entry.operation), language: language)
+                    : title(for: entry.operation.kind, amount: amount, language: language)
             )
         }.sorted { $0.createdAt > $1.createdAt }
     }
@@ -73,6 +92,11 @@ struct CardHistoryService {
     private func transfers(for entry: AppBudgetHistoryEntry, accounts: [UUID: FinanceAccountState],
                            language: AppLanguage) -> [CardHistoryTransfer] {
         guard let recipient = entry.operation.category else { return [] }
+        if let id = entry.operation.savingsSourceID {
+            return [CardHistoryTransfer(id: id.uuidString,
+                sourceName: SystemSubcategoryKey.savings.localizedName(language: language),
+                amount: entry.operation.amount)]
+        }
         let donor: SharedExpenseCategoryKind = recipient == .essentials ? .wants : .essentials
         let donorChange = donor == .essentials
             ? entry.undoDelta.essentialsAvailableAmount : entry.undoDelta.wantsAvailableAmount

@@ -102,6 +102,8 @@ final class FinanceEngineTests: XCTestCase {
     func testCurrencyDepositAndSalePreserveSeparateUnits() throws {
         let currency = account(.currencySavings)
         var state = makeState([currency])
+        XCTAssertThrowsError(try engine.perform(.depositCurrency(accountID: currency.id, amount: 250), in: &state))
+        state.finance.accounts[0].exchangeRate = 42
         try engine.perform(.depositCurrency(accountID: currency.id, amount: 250), in: &state)
         XCTAssertEqual(state.domesticRemainingAmount, 0)
         XCTAssertEqual(state.periodIncomeAmount, 0)
@@ -211,11 +213,13 @@ final class FinanceEngineTests: XCTestCase {
         XCTAssertTrue(state.hasValidInvariants)
     }
 
-    func testSavingsWithdrawalCanLeaveBudgetOrFundExpenseCategories() throws {
+    func testSavingsWithdrawalCanPayOneCardOrFundExpenseCategories() throws {
         let savings = account(.savings, balance: 100)
         var state = makeState([savings])
 
-        try engine.perform(.withdrawSavings(accountID: savings.id, amount: 25, destination: .external), in: &state)
+        let target = SavingsWithdrawalDestination.expense(category: .essentials, cardID: state.essentials.cards[0].id)
+        try engine.perform(.withdrawSavings(accountID: savings.id, amount: 25, destination: target), in: &state)
+        XCTAssertEqual(state.essentials.cards[0].periodSpentAmount, 25)
         XCTAssertEqual(state.finance.accounts[0].balanceAmount, 75)
         XCTAssertEqual(state.essentials.availableAmount, 0)
         XCTAssertEqual(state.wants.availableAmount, 0)
@@ -225,8 +229,40 @@ final class FinanceEngineTests: XCTestCase {
         XCTAssertEqual(state.essentials.availableAmount, 20)
         XCTAssertEqual(state.wants.availableAmount, 5)
         let before = state
-        XCTAssertThrowsError(try engine.perform(.withdrawSavings(accountID: savings.id, amount: 51, destination: .external), in: &state))
+        XCTAssertThrowsError(try engine.perform(.withdrawSavings(accountID: savings.id, amount: 51, destination: target), in: &state))
         XCTAssertEqual(state, before)
+    }
+
+    func testSavingsExpensePreservesDebtAndDoesNotUseOtherFunding() throws {
+        let savings = account(.savings, balance: 100.53)
+        var state = makeState([savings, account(.emergencyFund, target: 500, balance: 200)])
+        state.essentials.availableAmount = -50
+        state.essentials.periodCoverageAmount = 100
+        state.essentials.cards[0].periodSpentAmount = 300
+        let before = state
+        let target = SavingsWithdrawalDestination.expense(category: .essentials, cardID: state.essentials.cards[0].id)
+        try engine.perform(.withdrawSavings(accountID: savings.id, amount: 100.53, destination: target), in: &state)
+        XCTAssertEqual(state.essentials.remainingAmount, -150)
+        XCTAssertEqual(state.essentials.availableAmount, -50)
+        XCTAssertEqual(state.essentials.periodSpentAmount, 400.53)
+        XCTAssertEqual(state.finance.accounts[0].balanceAmount, 0)
+        XCTAssertEqual(state.finance.accounts[1], before.finance.accounts[1])
+        XCTAssertEqual(state.wants, before.wants)
+    }
+
+    func testSavingsExpenseRejectsHiddenArchivedAndWrongCategoryCards() {
+        let savings = account(.savings, balance: 100)
+        var state = makeState([savings])
+        let hidden = ExpenseCardState(kind: .custom, name: "Hidden", iconName: "book", isVisible: false)
+        var archived = ExpenseCardState(kind: .custom, name: "Archived", iconName: "pencil", isVisible: false)
+        archived.isArchived = true
+        state.wants.cards = [hidden, archived]
+        let before = state
+        for id in [hidden.id, archived.id, state.essentials.cards[0].id, UUID()] {
+            XCTAssertThrowsError(try engine.perform(.withdrawSavings(accountID: savings.id, amount: 30,
+                destination: .expense(category: .wants, cardID: id)), in: &state))
+            XCTAssertEqual(state, before)
+        }
     }
 
     func testSavingsWithdrawalToFinanceMovesOnlyAmountOtherCardsCanAccept() throws {

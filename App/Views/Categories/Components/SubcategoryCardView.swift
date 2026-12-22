@@ -6,11 +6,12 @@ struct SubcategoryCardView: View {
     let amountStatus: CardAmountIndicator.Status
     let onTap: () -> Void
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.categoryDisplayMode) private var displayMode
     @ScaledMetric(relativeTo: .caption) private var minimumHeight = CategoryCardLayout.minimumHeight
     @ScaledMetric(relativeTo: .caption) private var iconSize: CGFloat = 24
     @ScaledMetric(relativeTo: .caption) private var titleSize: CGFloat = 12
 
-    private var layout: CategoryCardLayout { CategoryCardLayout(for: dynamicTypeSize) }
+    private var layout: CategoryCardLayout { CategoryCardLayout(for: dynamicTypeSize, mode: displayMode) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -108,7 +109,7 @@ struct CategoryCardLayout {
     var spacing: CGFloat { 8 * scale }
     var cornerRadius: CGFloat { 10 * scale }
 
-    init(for size: DynamicTypeSize) {
-        columnCount = size.isAccessibilitySize ? 1 : (size >= .xxLarge ? 2 : 4)
+    init(for size: DynamicTypeSize, mode: CategoryDisplayMode = .standard) {
+        columnCount = size.isAccessibilitySize ? 1 : (size >= .xxLarge ? 2 : (mode == .standard ? 3 : 4))
     }
 }

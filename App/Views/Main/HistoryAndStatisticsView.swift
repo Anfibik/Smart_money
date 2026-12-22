@@ -15,6 +15,9 @@ struct HistoryAndStatisticsView: View {
             VStack(alignment: .leading, spacing: 16) {
                 periodControlsCard
                 summaryGrid
+                if !viewModel.allocatedFunds.isEmpty {
+                    allocatedFundsCard
+                }
                 historyCard
             }
             .padding()
@@ -91,6 +94,20 @@ struct HistoryAndStatisticsView: View {
             .pickerStyle(.segmented)
             .accessibilityIdentifier("statistics.resultsPeriod")
 
+            if let balance = viewModel.balanceSummary {
+                VStack(alignment: .leading, spacing: 6) {
+                    LabeledContent(AppLocalization.text("Balance"), value: currency(balance.balanceAmount))
+                        .font(.headline.monospacedDigit())
+                    ForEach(balance.foreignHoldings) { holding in
+                        Text(holding.summaryText)
+                            .font(.subheadline.monospacedDigit())
+                            .foregroundStyle(AppTheme.accent)
+                    }
+                }
+                .padding(12)
+                .background(AppTheme.cardBackground, in: RoundedRectangle(cornerRadius: 12))
+            }
+
             StatisticsSummaryGrid {
                 summaryCard(
                     title: AppLocalization.text("Income transactions"),
@@ -124,6 +141,41 @@ struct HistoryAndStatisticsView: View {
         .clipShape(RoundedRectangle(cornerRadius: 14))
     }
 
+
+    private var allocatedFundsCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(AppLocalization.text("Allocated funds"))
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) {
+                    allocatedFundsAmount(.essentials, type: .essentials)
+                    allocatedFundsAmount(.wants, type: .wants)
+                }
+                VStack(spacing: 12) {
+                    allocatedFundsAmount(.essentials, type: .essentials)
+                    allocatedFundsAmount(.wants, type: .wants)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding()
+        .background(AppTheme.panelBackground)
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+    }
+
+    private func allocatedFundsAmount(_ kind: SharedExpenseCategoryKind, type: ExpenseCategoryType) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(type.title)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            Text(currency(viewModel.allocatedFunds[kind, default: 0]))
+                .font(.subheadline.monospacedDigit().weight(.semibold))
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
 
     private var historyCard: some View {
         VStack(alignment: .leading, spacing: 12) {

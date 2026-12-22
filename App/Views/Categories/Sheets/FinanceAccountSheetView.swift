@@ -8,8 +8,9 @@ struct FinanceAccountSheetView: View {
     @State private var amountInput = ""
     @State private var showsSettings: Bool
     @State private var errorMessage: String?
-    @State private var showsCurrencyPicker = false
+    @State private var rateCurrency: ForeignCurrencyType?
     @State private var showsWithdrawalDestination = false
+    @State private var showsSavingsExpense = false
 
     init(viewModel: AppBudgetViewModel, accountID: UUID, startsInSettings: Bool = false) {
         self.viewModel = viewModel
@@ -48,7 +49,24 @@ struct FinanceAccountSheetView: View {
                     }
                     .accessibilityLabel(AppLocalization.text("Back"))
                 }
-                if account?.kind == .emergencyFund || account?.kind == .goal {
+                if account?.kind == .currencySavings {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Menu {
+                            Menu(AppLocalization.text("Choose a currency"), systemImage: "banknote") {
+                                ForEach(ForeignCurrencyType.available(excluding: viewModel.state?.currencyCode ?? "UAH")) { currency in
+                                    Button(currency.displayName) { rateCurrency = currency }
+                                }
+                            }
+                            Button(AppLocalization.text("Set exchange rate"), systemImage: "arrow.left.arrow.right") {
+                                rateCurrency = ForeignCurrencyType(rawValue: currencyCode)
+                            }
+                        } label: {
+                            Image(systemName: "gearshape").frame(width: 44, height: 44)
+                                .accessibilityLabel(AppLocalization.text("Settings"))
+                        }
+                        .menuOrder(.fixed)
+                    }
+                } else if account?.kind == .emergencyFund || account?.kind == .goal {
                     ToolbarItem(placement: .confirmationAction) {
                         Button { showsSettings = true } label: {
                             Image(systemName: "gearshape").frame(width: 44, height: 44)
@@ -83,16 +101,17 @@ struct FinanceAccountSheetView: View {
             } message: {
                 Text(errorMessage ?? "")
             }
-            .confirmationDialog(AppLocalization.text("Choose a currency"), isPresented: $showsCurrencyPicker, titleVisibility: .visible) {
-                ForEach(ForeignCurrencyType.available(excluding: viewModel.state?.currencyCode ?? "UAH")) { currency in
-                    Button(currency.displayName) {
-                        Task { do {
-                            try await viewModel.performSavedAction { try viewModel.selectAccountCurrency(accountID: accountID, currency: currency) }
-                            amountInput = ""
-                        } catch {
-                            errorMessage = AppLocalization.text("Could not change the currency. The balance is unchanged. Try again.")
-                        } }
+            .sheet(item: $rateCurrency) { currency in
+                if let account {
+                    ExchangeRateEditor(model: viewModel, account: account, currency: currency) {
+                        if currency.rawValue != account.currencyCode { amountInput = "" }
                     }
+                }
+            }
+            .sheet(isPresented: $showsSavingsExpense) {
+                SavingsExpenseSheetView(model: viewModel, savingsID: accountID, amount: enteredAmount) {
+                    showsSavingsExpense = false
+                    amountInput = ""
                 }
             }
             .confirmationDialog(
@@ -114,8 +133,8 @@ struct FinanceAccountSheetView: View {
                     Button(AppLocalization.text("Allocate to Needs and Wants")) {
                         performSavingsWithdrawal(destination: .expenseCategories)
                     }
-                    Button(AppLocalization.text("Withdraw without transfer")) {
-                        performSavingsWithdrawal(destination: .external)
+                    Button(AppLocalization.text("Record as expense")) {
+                        showsSavingsExpense = true
                     }
                 }
                 Button(AppLocalization.text("Cancel"), role: .cancel) {}
@@ -125,33 +144,24 @@ struct FinanceAccountSheetView: View {
 
     private func accountContent(_ account: FinanceAccountState) -> some View {
         VStack(spacing: 0) {
-            if account.kind == .currencySavings {
-                VStack(alignment: .leading, spacing: 6) {
-                    Button { showsCurrencyPicker = true } label: {
-                        HStack {
-                            Text(ForeignCurrencyType(rawValue: currencyCode)?.displayName ?? currencyCode)
-                            Spacer()
-                            Image(systemName: "chevron.up.chevron.down")
-                        }
-                        .font(.body.weight(.medium))
-                        .foregroundStyle(AppTheme.accent)
-                        .padding(.horizontal, 14)
-                        .frame(minHeight: 50)
-                        .background(AppTheme.cardBackground)
-                        .clipShape(RoundedRectangle(cornerRadius: 12))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(AppLocalization.text("Currency"))
-                }
-                .padding(.horizontal, 16)
-                .padding(.top, 8)
-            }
             VStack(spacing: 5) {
                 Text(AppCurrencyFormatter.string(account.balanceAmount, currencyCode: currencyCode))
                     .font(.title.monospacedDigit().weight(.semibold))
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
 
+                if account.kind == .currencySavings {
+                    if let rate = account.exchangeRate, let base = viewModel.state?.currencyCode {
+                        Text("1 \(currencyCode) = \(CurrencyInputFormatter.string(rate, maximumFractionDigits: 6)) \(base)")
+                            .font(.subheadline.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Button(AppLocalization.text("Set exchange rate")) {
+                            rateCurrency = ForeignCurrencyType(rawValue: currencyCode)
+                        }
+                        .font(.subheadline)
+                    }
+                }
                 if account.kind == .goal, let targetAmount = account.targetAmount {
                     Text(AppLocalization.format("Target: %@", AppCurrencyFormatter.string(targetAmount, currencyCode: currencyCode)))
                         .font(.subheadline.monospacedDigit().weight(.medium))
@@ -238,10 +248,14 @@ struct FinanceAccountSheetView: View {
     }
 
     private var historyRows: [CardHistoryRow] {
-        CardHistoryService().rows(from: viewModel.historyEntries, cardID: accountID)
+        CardHistoryService().rows(from: viewModel.historyEntries, cardID: accountID, state: viewModel.state)
     }
 
     private func perform(withdrawing: Bool) {
+        if account?.kind == .currencySavings, account?.exchangeRate == nil {
+            rateCurrency = ForeignCurrencyType(rawValue: currencyCode)
+            return
+        }
         Task {
         do {
             let operation: FinanceOperation
@@ -254,9 +268,8 @@ struct FinanceAccountSheetView: View {
                     ? .withdrawGoal(accountID: accountID, amount: enteredAmount, destination: .expenseCategories)
                     : .depositGoal(accountID: accountID, amount: enteredAmount)
             } else if account?.kind == .savings {
-                operation = withdrawing
-                    ? .withdrawSavings(accountID: accountID, amount: enteredAmount, destination: .external)
-                    : .depositSavings(accountID: accountID, amount: enteredAmount)
+                guard !withdrawing else { return }
+                operation = .depositSavings(accountID: accountID, amount: enteredAmount)
             } else {
                 operation = withdrawing
                     ? .withdrawEmergencyFund(accountID: accountID, amount: enteredAmount)

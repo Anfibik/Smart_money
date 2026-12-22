@@ -1,11 +1,23 @@
 import Foundation
 
+extension AppBudgetState {
+    func dashboardArchive(for selectedPeriod: BudgetPeriod?, isExpanded: Bool) -> BudgetMonthlySnapshot? {
+        guard isExpanded, let selectedPeriod, selectedPeriod.isBefore(period) else { return nil }
+        return monthlySnapshots.last { $0.period == selectedPeriod }
+    }
+}
+
 struct DashboardMonthSummary: Identifiable, Equatable {
     let period: BudgetPeriod
     let openingAmount: Double
     let incomeAmount: Double
     let expenseAmount: Double
-    let balanceAmount: Double
+    let domesticAmount: Double
+    let foreignHoldings: [ForeignHolding]
+
+    var balanceAmount: Double {
+        CoreBudgetValue.signedAmount(foreignHoldings.reduce(domesticAmount) { $0 + $1.convertedAmount })
+    }
 
     var id: BudgetPeriod { period }
 }
@@ -20,7 +32,8 @@ struct DashboardMonthTimeline {
             openingAmount: state.periodOpeningAmount,
             incomeAmount: state.periodIncomeAmount,
             expenseAmount: state.periodSpentAmount,
-            balanceAmount: state.domesticRemainingAmount
+            domesticAmount: state.domesticRemainingAmount,
+            foreignHoldings: state.finance.foreignHoldings
         )
         var archived: [BudgetPeriod: DashboardMonthSummary] = [:]
         for snapshot in state.monthlySnapshots where snapshot.period.isBefore(state.period) {
@@ -29,7 +42,8 @@ struct DashboardMonthTimeline {
                 openingAmount: snapshot.openingAmount,
                 incomeAmount: snapshot.incomeAmount,
                 expenseAmount: snapshot.expenseAmount,
-                balanceAmount: snapshot.closingAmount
+                domesticAmount: snapshot.closingAmount,
+                foreignHoldings: snapshot.foreignHoldings ?? []
             )
         }
         summaries = (Array(archived.values) + [currentSummary])

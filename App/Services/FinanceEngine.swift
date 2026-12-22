@@ -19,7 +19,7 @@ enum GoalWithdrawalDestination: Equatable {
 enum SavingsWithdrawalDestination: Equatable {
     case expenseCategories
     case financeAccounts
-    case external
+    case expense(category: SharedExpenseCategoryKind, cardID: UUID)
 }
 
 struct FinanceAllocationResult: Equatable {
@@ -165,6 +165,8 @@ struct FinanceEngine {
             result = movement(index: index, delta: -value, distributed: value, in: updated)
         case let .depositCurrency(id, amount):
             let index = try accountIndex(id, foreign: true, in: updated)
+            guard let rate = updated.finance.accounts[index].exchangeRate,
+                  ForeignHolding.validRate(rate) else { throw FinanceEngineError.invalidExchangeRate }
             let value = try positiveCents(amount)
             updated.finance.accounts[index].balanceAmount = money(try adding(value, to: cents(updated.finance.accounts[index].balanceAmount)))
             result = movement(index: index, delta: value, distributed: 0, in: updated)
@@ -224,8 +226,21 @@ struct FinanceEngine {
                 try debitAccount(value, index: index, in: &updated)
                 try distributeToExpenseCategories(value, in: &updated)
                 distributed = value
-            case .external:
+            case let .expense(kind, cardID):
+                var category = kind == .essentials ? updated.essentials : updated.wants
+                guard let card = category.cards.firstIndex(where: {
+                    $0.id == cardID && $0.isVisible && !$0.isArchived
+                }) else { throw FinanceEngineError.accountNotFound }
                 try debitAccount(value, index: index, in: &updated)
+                // The credit and expense cancel in available funds. Keep any previous overrun intact.
+                category.cards[card].periodSpentAmount = money(
+                    try adding(value, to: cents(category.cards[card].periodSpentAmount))
+                )
+                if kind == .essentials {
+                    updated.essentials = category
+                } else {
+                    updated.wants = category
+                }
                 distributed = 0
             case .financeAccounts:
                 guard try cents(updated.finance.unallocatedAmount) == 0 else {

@@ -47,6 +47,7 @@ struct StartOnboardingBuilder {
             let initialAmount = finalizesBudget ? min(input.monthlyIncome, input.positiveCapital) : input.monthlyIncome
             if let index = state.finance.accounts.firstIndex(where: { $0.kind == .currencySavings }) {
                 state.finance.accounts[index].balanceAmount = input.foreignCurrencyAmount
+                state.finance.accounts[index].exchangeRate = input.foreignExchangeRate
             }
             if initialAmount > 0 {
                 try CoreBudgetEngine().distributeIncome(initialAmount, for: period, in: &state)

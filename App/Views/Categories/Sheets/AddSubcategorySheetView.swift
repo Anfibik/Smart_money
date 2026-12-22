@@ -3,6 +3,7 @@ import SwiftUI
 struct AddSubcategorySheetView: View {
     @ObservedObject var model: AppBudgetViewModel
     let target: AddSubcategoryTarget
+    var onCreated: ((UUID) -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
     @State private var icon = SubcategoryIconCatalog.fallbackSymbol
@@ -12,7 +13,7 @@ struct AddSubcategorySheetView: View {
         NavigationStack {
             Form {
                 let hidden = model.expenseCards(in: category, visible: false)
-                if !hidden.isEmpty {
+                if onCreated == nil && !hidden.isEmpty {
                     Section(AppLocalization.text("Hidden cards")) {
                         ForEach(hidden) { card in
                             Button {
@@ -34,10 +35,12 @@ struct AddSubcategorySheetView: View {
                         Button(AppLocalization.text("Add a card")) {
                             Task {
                                 do {
+                                    var createdID: UUID?
                                     try await model.performSavedAction {
-                                        _ = try model.addCustomSubcategory(categoryType: target.type, name: name,
+                                        createdID = try model.addCustomSubcategory(categoryType: target.type, name: name,
                                             iconName: icon)
                                     }
+                                    if let createdID { onCreated?(createdID) }
                                     dismiss()
                                 } catch { model.showOperationError(error) }
                             }
@@ -45,7 +48,8 @@ struct AddSubcategorySheetView: View {
                     }
                 }
             }
-            .navigationTitle(target.allowsCustomCardCreation ? AppLocalization.text("Cards") : AppLocalization.text("Hidden cards"))
+            .navigationTitle(onCreated != nil ? AppLocalization.text("New card") :
+                (target.allowsCustomCardCreation ? AppLocalization.text("Cards") : AppLocalization.text("Hidden cards")))
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(AppLocalization.text("Back")) { dismiss() }
@@ -101,7 +105,7 @@ struct SubcategoryIconPickerView: View {
     }
 }
 
-private struct SubcategoryIconPickerSheetView: View {
+struct SubcategoryIconPickerSheetView: View {
     @Binding var selectedIconName: String
     @Binding var isPresented: Bool
 

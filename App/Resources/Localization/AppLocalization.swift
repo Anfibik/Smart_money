@@ -82,6 +82,19 @@ extension ExpenseCardState {
     }
 }
 
+extension AppBudgetHistoryOperation {
+    func expenseTitle(in state: AppBudgetState?, language: AppLanguage) -> String {
+        guard let state, let category else { return title }
+        let cards = category == .essentials ? state.essentials.cards : state.wants.cards
+        return expenseTitle(cards: cards, language: language)
+    }
+
+    func expenseTitle(cards: [ExpenseCardState], language: AppLanguage) -> String {
+        guard let card = cards.first(where: { $0.id == cardID }), card.kind != .custom else { return title }
+        return card.localizedName(language: language)
+    }
+}
+
 extension FinanceAccountState {
     func localizedName(language: AppLanguage = .current) -> String {
         switch kind {

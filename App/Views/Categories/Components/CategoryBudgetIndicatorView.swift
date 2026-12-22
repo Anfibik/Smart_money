@@ -14,7 +14,7 @@ struct CategoryBudgetIndicatorMetrics: Equatable {
     init(category: CategoryAllocation) {
         self.init(
             availableAmount: category.remainingAmount,
-            spentAmount: category.monthlyExpenseAmount
+            spentAmount: CoreBudgetValue.amount(category.monthlyExpenseAmount - category.savingsFundedExpenseAmount)
         )
     }
 
@@ -45,8 +45,8 @@ struct CategoryBudgetIndicatorView: View {
                     if showsSpentAmount {
                         legendItem(
                             title: AppLocalization.text("Spent"),
-                            amount: metrics.spentAmount,
-                            color: metrics.spentAmount > 0.005 ? AppTheme.negative : AppTheme.secondaryText
+                            amount: category.monthlyExpenseAmount,
+                            color: category.monthlyExpenseAmount > 0.005 ? AppTheme.negative : AppTheme.secondaryText
                         )
                     }
                 }
@@ -96,7 +96,7 @@ struct CategoryBudgetIndicatorView: View {
     private var accessibilitySummary: String {
         var parts = [AppLocalization.format("Balance %@", currency(category.remainingAmount))]
         if showsSpentAmount {
-            parts.append(AppLocalization.format("Spent %@", currency(metrics.spentAmount)))
+            parts.append(AppLocalization.format("Spent %@", currency(category.monthlyExpenseAmount)))
         }
         return parts.joined(separator: ", ")
     }

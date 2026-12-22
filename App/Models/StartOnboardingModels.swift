@@ -122,6 +122,7 @@ struct StartOnboardingInput: Codable, Hashable {
     let goals: [StartGoalInput]
     let foreignCurrency: ForeignCurrencyType
     let foreignCurrencyAmount: Double
+    let foreignExchangeRate: Double?
 
     init(
         baseCurrency: BaseCurrencyType = .uah,
@@ -138,7 +139,8 @@ struct StartOnboardingInput: Codable, Hashable {
         goalTargetAmount: Double = 0,
         goals: [StartGoalInput] = [],
         foreignCurrency: ForeignCurrencyType = .usd,
-        foreignCurrencyAmount: Double = 0
+        foreignCurrencyAmount: Double = 0,
+        foreignExchangeRate: Double? = nil
     ) {
         self.baseCurrency = baseCurrency
         self.monthlyIncome = monthlyIncome.isFinite ? max(0, monthlyIncome) : monthlyIncome
@@ -171,6 +173,7 @@ struct StartOnboardingInput: Codable, Hashable {
         self.foreignCurrency = foreignCurrency.rawValue == baseCurrency.rawValue && foreignCurrencyAmount == 0
             ? ForeignCurrencyType.available(excluding: baseCurrency.rawValue)[0] : foreignCurrency
         self.foreignCurrencyAmount = max(0, foreignCurrencyAmount)
+        self.foreignExchangeRate = foreignExchangeRate
         var normalizedRecommendations = Set(selectedRecommendationKeys)
         if self.foreignCurrencyAmount > 0 {
             normalizedRecommendations.insert(.currency)
@@ -186,6 +189,7 @@ struct StartOnboardingInput: Codable, Hashable {
 
     var hasValidAmounts: Bool {
         foreignCurrency.rawValue != baseCurrency.rawValue
+            && (foreignExchangeRate.map(ForeignHolding.validRate) ?? (foreignCurrencyAmount == 0))
             && [monthlyIncome, housingCost, foreignCurrencyAmount].allSatisfy { BudgetInputLimit.isValid($0) }
             && BudgetInputLimit.isValid(capital, allowsNegative: true)
             && goals.allSatisfy { BudgetInputLimit.isValid($0.targetAmount) && $0.targetAmount > 0 }
@@ -213,7 +217,8 @@ struct StartOnboardingInput: Codable, Hashable {
                 )
             },
             foreignCurrency: foreignCurrency,
-            foreignCurrencyAmount: Self.roundToWholeHryvnia(foreignCurrencyAmount)
+            foreignCurrencyAmount: Self.roundToWholeHryvnia(foreignCurrencyAmount),
+            foreignExchangeRate: foreignExchangeRate
         )
     }
 

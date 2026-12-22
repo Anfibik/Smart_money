@@ -4,6 +4,7 @@ struct ContentView: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var budgetViewModel: AppBudgetViewModel
+    @AppStorage(CategoryDisplayMode.storageKey) private var categoryDisplayMode: CategoryDisplayMode = .standard
     private let installMetadataService = AppInstallMetadataService()
     @State private var incomeDraft = IncomeEntryDraft()
     @State private var isShowingInitialSetup = false
@@ -35,10 +36,19 @@ struct ContentView: View {
                             .background(AppTheme.appBackground)
 
                         ScrollView {
-                            CategoryAccordionView(financeViewModel: budgetViewModel,
-                                distribution: budgetViewModel.distribution,
-                                currencyCode: budgetViewModel.settings.currencyCode,
-                                expandedCategoryIDs: $expandedCategoryIDs)
+                            Group {
+                                if let archive = selectedArchive {
+                                    ArchivedMonthView(snapshot: archive, history: budgetViewModel.state?.history ?? [],
+                                                      expandedCategoryIDs: $expandedCategoryIDs)
+                                        .id(archive.period)
+                                } else {
+                                    CategoryAccordionView(financeViewModel: budgetViewModel,
+                                        distribution: budgetViewModel.distribution,
+                                        currencyCode: budgetViewModel.settings.currencyCode,
+                                        expandedCategoryIDs: $expandedCategoryIDs)
+                                }
+                            }
+                            .environment(\.categoryDisplayMode, categoryDisplayMode)
                             .padding(.horizontal, 16)
                             .padding(.top, 4)
                             .padding(.bottom, 16)
@@ -58,6 +68,7 @@ struct ContentView: View {
 
                     SideMenuDrawerView(
                         items: sideMenuItems,
+                        displayMode: $categoryDisplayMode,
                         onSelectItem: handleSideMenuSelection,
                         onReset: {
                             closeSideMenu()
@@ -108,7 +119,7 @@ struct ContentView: View {
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if incomeDraft.isVisible {
+            if incomeDraft.isVisible && selectedArchive == nil {
                 IncomeEntryPanelView(
                     draft: $incomeDraft,
                     currencyCode: budgetViewModel.settings.currencyCode,
@@ -124,6 +135,12 @@ struct ContentView: View {
             }
         }
         .animation(.easeInOut(duration: 0.24), value: incomeDraft.isVisible)
+        .sheet(item: Binding(get: { budgetViewModel.accountRequiringRate }, set: { _ in })) { account in
+            let base = budgetViewModel.state?.currencyCode ?? "UAH"
+            let available = ForeignCurrencyType.available(excluding: base)
+            let currency = available.first { $0.rawValue == account.currencyCode } ?? available[0]
+            ExchangeRateEditor(model: budgetViewModel, account: account, currency: currency, required: true)
+        }
         .fullScreenCover(isPresented: $isShowingInitialSetup) {
             StartOnboardingFlowView { preview in
                 Task { do {
@@ -170,26 +187,36 @@ struct ContentView: View {
         }
     }
 
+    private var selectedArchive: BudgetMonthlySnapshot? {
+        budgetViewModel.state?.dashboardArchive(for: selectedDashboardPeriod, isExpanded: isDashboardSummaryExpanded)
+    }
+
     private var incomeTopBar: some View {
-        HStack(alignment: .top, spacing: 8) {
+        let isArchived = selectedArchive != nil
+        let color = isArchived ? AppTheme.accent : AppTheme.positive
+        return HStack(alignment: .top, spacing: 8) {
             Button {
-                showIncomeInput()
+                if isArchived {
+                    withAnimation(.easeInOut(duration: 0.26)) { selectedDashboardPeriod = nil }
+                } else {
+                    showIncomeInput()
+                }
             } label: {
-                Image(systemName: "plus")
-                    .font(.system(size: 30, weight: .semibold))
-                    .foregroundStyle(AppTheme.positive)
+                Image(systemName: isArchived ? "arrow.uturn.forward" : "plus")
+                    .font(.system(size: isArchived ? 22 : 30, weight: .semibold))
+                    .foregroundStyle(color)
                     .frame(width: 44, height: 44)
                     .background(AppTheme.appBackground)
                     .clipShape(Circle())
                     .overlay {
                         Circle()
-                            .stroke(AppTheme.positive, lineWidth: 2)
+                            .stroke(color, lineWidth: 2)
                     }
                     .frame(width: 56, height: 56)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(AppLocalization.text("Show income entry"))
-            .accessibilityIdentifier("income.show")
+            .accessibilityLabel(isArchived ? AppLocalization.text("Return to current month") : AppLocalization.text("Show income entry"))
+            .accessibilityIdentifier(isArchived ? "dashboard.currentMonth" : "income.show")
             if let state = budgetViewModel.state {
                 DashboardMonthSummaryView(
                     timeline: DashboardMonthTimeline(state: state),
@@ -277,7 +304,7 @@ struct ContentView: View {
 
     private func submitIncome() {
         Task {
-            guard !budgetViewModel.isSaving, let value = incomeDraft.submissionAmount else { return }
+            guard selectedArchive == nil, !budgetViewModel.isSaving, let value = incomeDraft.submissionAmount else { return }
             let now = Date()
             do {
                 try await budgetViewModel.performSavedAction(now: now) {
@@ -350,6 +377,8 @@ struct ContentView: View {
 
     private func resetInitialSetup() {
         guard budgetViewModel.resetToInitialSystemState() else { return }
+        selectedDashboardPeriod = nil
+        isDashboardSummaryExpanded = false
         collapseIncomeInput()
         expandedCategoryIDs = []
         didInitializeCategoryExpansion = false

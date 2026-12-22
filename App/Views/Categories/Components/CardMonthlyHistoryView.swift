@@ -47,7 +47,7 @@ struct CardMonthlyHistoryView: View {
             if let categoryName = row.categoryName {
                 labeledAmount(categoryName, amount: row.displayedAmount,
                               currencyCode: row.currencyCode, color: amountColor(row.displayedAmount))
-            } else {
+            } else if row.transfers.isEmpty {
                 amountLabel(row.displayedAmount, currencyCode: row.currencyCode,
                             color: amountColor(row.displayedAmount))
                     .frame(maxWidth: .infinity, alignment: .trailing)

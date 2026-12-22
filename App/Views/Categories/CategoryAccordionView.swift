@@ -8,11 +8,8 @@ struct CategoryAccordionView: View {
     @State private var financeTarget: SubcategoryAllocation?
     @State private var showsAddGoal = false
     @State private var expenseTarget: ExpenseTarget?
-    @State private var editSubcategoryTarget: EditSubcategoryTarget?
     @State private var addSubcategoryTarget: AddSubcategoryTarget?
     @State private var expenseInput = ""
-    @State private var editNameInput = ""
-    @State private var editIconName = ""
 
     var body: some View {
         VStack(spacing: 8) { categoryRows }
@@ -28,79 +25,14 @@ struct CategoryAccordionView: View {
                 }.budgetOperationStatus(financeViewModel)
             }
             .sheet(item: $expenseTarget) { target in
-                ExpenseSheetView(
-                    target: target, currencyCode: currencyCode,
-                    currentCardAmount: distribution.categoryAllocations.first { $0.type == target.categoryType }?.remainingAmount ?? 0,
-                    historyEntries: financeViewModel.historyEntries,
-                    financeAccounts: financeViewModel.state?.finance.accounts ?? [],
-                    managementDestination: editor(target.editTarget, embedded: true),
-                    expenseInput: $expenseInput,
-                    onPay: { amount in
-                        try await financeViewModel.performSavedAction {
-                            try financeViewModel.registerExpense(category: shared(target.categoryType),
-                                cardID: target.subcategoryID, amount: amount, for: BudgetPeriod(date: Date()))
-                        }
-                        expenseTarget = nil
-                    },
-                    onHide: {
-                        try await financeViewModel.performSavedAction {
-                            try financeViewModel.setExpenseCardVisibility(
-                                false, cardID: target.subcategoryID, in: shared(target.categoryType)
-                            )
-                        }
-                        expenseTarget = nil
-                    },
-                    onCancel: { expenseTarget = nil }
-                ).budgetOperationStatus(financeViewModel)
-            }
-            .sheet(item: $editSubcategoryTarget) { target in
-                editor(target, embedded: false).budgetOperationStatus(financeViewModel)
+                ExpenseSheetView(model: financeViewModel, target: target, currencyCode: currencyCode,
+                                 expenseInput: $expenseInput, onCancel: { expenseTarget = nil })
+                    .budgetOperationStatus(financeViewModel)
             }
             .sheet(item: $addSubcategoryTarget) { target in
                 AddSubcategorySheetView(model: financeViewModel, target: target)
                     .budgetOperationStatus(financeViewModel)
             }
-    }
-
-    private func editor(_ target: EditSubcategoryTarget, embedded: Bool) -> some View {
-        var hiding: (() async throws -> Void)?
-        var removal: (() async throws -> Void)?
-        if !target.isRequired {
-            hiding = {
-                try await financeViewModel.performSavedAction {
-                    try financeViewModel.setExpenseCardVisibility(
-                        false, cardID: target.subcategoryID, in: shared(target.categoryType)
-                    )
-                }
-                expenseTarget = nil
-                editSubcategoryTarget = nil
-            }
-        }
-        if !target.isRequired && !target.isSystem {
-            removal = {
-                try await financeViewModel.performSavedAction {
-                    try financeViewModel.removeExpenseCard(category: shared(target.categoryType), id: target.subcategoryID)
-                }
-                expenseTarget = nil
-                editSubcategoryTarget = nil
-            }
-        }
-        return EditSubcategorySheetView(target: target, isEmbeddedInNavigationStack: embedded,
-            editNameInput: $editNameInput, editIconName: $editIconName,
-            canSave: !editNameInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-            onSave: {
-                try await financeViewModel.performSavedAction {
-                    try financeViewModel.updateExpenseCard(category: shared(target.categoryType),
-                        id: target.subcategoryID, name: editNameInput, icon: editIconName)
-                }
-                if !embedded { editSubcategoryTarget = nil }
-            },
-            onHide: hiding, onDelete: removal,
-            onCancel: { editSubcategoryTarget = nil })
-    }
-
-    private func shared(_ type: ExpenseCategoryType) -> SharedExpenseCategoryKind {
-        type == .essentials ? .essentials : .wants
     }
 
     @ViewBuilder
@@ -188,23 +120,8 @@ struct CategoryAccordionView: View {
 
 
     private func openExpenseSheet(for type: ExpenseCategoryType, subcategory: SubcategoryAllocation) {
-        let editTarget = prepareEditState(for: type, subcategory: subcategory)
         expenseInput = ""
-        expenseTarget = ExpenseTarget(categoryType: type, subcategoryID: subcategory.id,
-            subcategoryName: subcategory.name, currencyCode: currencyCode,
-            budgetBehavior: .sharedPool, moneyBehavior: .expenseTracker,
-            systemKey: subcategory.systemKey, editTarget: editTarget)
-    }
-
-    private func prepareEditState(for type: ExpenseCategoryType, subcategory: SubcategoryAllocation) -> EditSubcategoryTarget {
-        editNameInput = subcategory.name
-        editIconName = subcategory.iconName
-        let hasExpenses = financeViewModel.state?.period == BudgetPeriod(date: Date()) && subcategory.spentAmount > 0
-        return EditSubcategoryTarget(subcategoryID: subcategory.id, categoryType: type,
-            categoryTitle: type.title, subcategoryName: subcategory.name,
-            isSystem: subcategory.isSystem, isRequired: subcategory.isRequired,
-            hasCurrentMonthExpenses: hasExpenses, budgetBehavior: .sharedPool,
-            moneyBehavior: .expenseTracker, currencyCode: currencyCode)
+        expenseTarget = ExpenseTarget(id: subcategory.id, category: type == .essentials ? .essentials : .wants)
     }
 
     private func openAddSubcategorySheet(for category: CategoryAllocation) {
@@ -214,21 +131,8 @@ struct CategoryAccordionView: View {
 }
 
 struct ExpenseTarget: Identifiable {
-    let categoryType: ExpenseCategoryType
-    let subcategoryID: UUID
-    let subcategoryName: String
-    let currencyCode: String
-    let budgetBehavior: CategoryBudgetBehavior
-    let moneyBehavior: CardMoneyBehavior
-    let systemKey: SystemSubcategoryKey?
-    let editTarget: EditSubcategoryTarget
-
-    var usesSharedCategoryBudget: Bool {
-        budgetBehavior == .sharedPool
-            && moneyBehavior == .expenseTracker
-    }
-
-    var id: UUID { subcategoryID }
+    let id: UUID
+    let category: SharedExpenseCategoryKind
 }
 
 struct AddSubcategoryTarget: Identifiable {
@@ -244,23 +148,4 @@ struct AddSubcategoryTarget: Identifiable {
     var allowsCustomCardCreation: Bool {
         type.allowsUserCreatedCards
     }
-}
-
-struct EditSubcategoryTarget: Identifiable {
-    let subcategoryID: UUID
-    let categoryType: ExpenseCategoryType
-    let categoryTitle: String
-    let subcategoryName: String
-    let isSystem: Bool
-    let isRequired: Bool
-    var hasCurrentMonthExpenses = false
-    let budgetBehavior: CategoryBudgetBehavior
-    let moneyBehavior: CardMoneyBehavior
-    let currencyCode: String
-
-    var isSharedExpenseTracker: Bool {
-        budgetBehavior == .sharedPool && moneyBehavior == .expenseTracker
-    }
-
-    var id: UUID { subcategoryID }
 }

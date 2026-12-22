@@ -61,6 +61,7 @@ struct AppBudgetHistoryOperation: Codable, Hashable {
     let iconName: String
     let category: SharedExpenseCategoryKind?
     let cardID: UUID?
+    let savingsSourceID: UUID?
     let accountID: UUID?
     let exchangeRate: Double?
     let counterAmount: Double?
@@ -77,6 +78,7 @@ struct AppBudgetHistoryOperation: Codable, Hashable {
         iconName: String,
         category: SharedExpenseCategoryKind? = nil,
         cardID: UUID? = nil,
+        savingsSourceID: UUID? = nil,
         accountID: UUID? = nil,
         exchangeRate: Double? = nil,
         counterAmount: Double? = nil,
@@ -90,6 +92,7 @@ struct AppBudgetHistoryOperation: Codable, Hashable {
         self.iconName = iconName
         self.category = category
         self.cardID = cardID
+        self.savingsSourceID = savingsSourceID
         self.accountID = accountID
         self.exchangeRate = exchangeRate
         self.counterAmount = counterAmount
@@ -123,6 +126,7 @@ struct AppBudgetHistoryOperation: Codable, Hashable {
     }
 
     private var referencesAreValid: Bool {
+        guard savingsSourceID == nil || kind == .expense else { return false }
         switch kind {
         case .income:
             return category == nil && cardID == nil && accountID == nil
